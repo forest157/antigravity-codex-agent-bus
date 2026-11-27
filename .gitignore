@@ -1,0 +1,10 @@
+data/
+.history/
+__pycache__/
+*.pyc
+*.pyo
+*.log
+*.pid
+.venv/
+.pytest_cache/
+hud.pid

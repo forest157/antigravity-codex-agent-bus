@@ -1,0 +1,20 @@
+{
+  "host": "127.0.0.1",
+  "port": 8765,
+  "db_path": "data/agent_bus.db",
+  "log_dir": "data/logs",
+  "require_existing_project_dir": true,
+  "allowed_projects": [],
+  "match_subdirectories": false,
+  "default_codex_delivery": "auto",
+  "multi_session_policy": "ask",
+  "codex_executable": "",
+  "codex_home": "",
+  "codex_push_timeout_sec": 30,
+  "default_wait_timeout_sec": 180,
+  "antigravity_wait_timeout_sec": 60,
+  "codex_wait_timeout_sec": 300,
+  "max_wait_timeout_sec": 1800,
+  "poll_interval_sec": 0.15,
+  "peer_stale_sec": 35
+}
