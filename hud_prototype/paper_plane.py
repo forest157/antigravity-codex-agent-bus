@@ -14,6 +14,8 @@ from .bus_watcher import Message
 
 Point = tuple[float, float]
 FLIGHT_DURATION_MS = 1350
+SUBJECT_HOLD_MS = 4500
+IDLE_LABEL = "Agent Bus"
 GEMINI_ACCENT = "#7C8CFF"
 GPT_ACCENT = "#10B981"
 ACCENTS = {"antigravity": GEMINI_ACCENT, "codex": GPT_ACCENT}
@@ -58,8 +60,27 @@ class FlightTrackWidget(QWidget):
         self._timer.setTimerType(Qt.PreciseTimer)
         self._timer.setInterval(16)
         self._timer.timeout.connect(self._tick)
+        self._subject_timer = QTimer(self)
+        self._subject_timer.setSingleShot(True)
+        self._subject_timer.timeout.connect(self.clear_subject)
+
+    @property
+    def display_label(self) -> str:
+        subject = self.active_message.subject if self.active_message else self._subject
+        return " ".join(subject.split()) or IDLE_LABEL
+
+    def clear_subject(self) -> None:
+        self._subject_timer.stop()
+        if self._subject:
+            self._subject = ""
+            self.update()
+
+    def stop(self) -> None:
+        self._timer.stop()
+        self._subject_timer.stop()
 
     def set_recent_subject(self, subject: str) -> None:
+        self._subject_timer.stop()
         self._subject = subject
         self.update()
 
@@ -69,11 +90,15 @@ class FlightTrackWidget(QWidget):
             self._start_next()
 
     def _start_next(self) -> None:
+        self._subject_timer.stop()
         self.active_message = self._queue.popleft() if self._queue else None
         self.progress = 0.0
         if self.active_message is None:
             self._timer.stop()
+            if self._subject.strip():
+                self._subject_timer.start(SUBJECT_HOLD_MS)
         else:
+            self._subject = self.active_message.subject
             self._elapsed.start()
             self._timer.start()
         self.update()
@@ -115,7 +140,7 @@ class FlightTrackWidget(QWidget):
         subject = self.active_message.subject if self.active_message else self._subject
         label = " ".join(subject.split())
         painter.setPen(QColor("#D4D4D8" if label else "#92939C"))
-        text = painter.fontMetrics().elidedText(label or "Gemini ↔ GPT", Qt.ElideRight, self.width() - 12)
+        text = painter.fontMetrics().elidedText(label or IDLE_LABEL, Qt.ElideRight, self.width() - 12)
         painter.drawText(QRectF(6, 28, self.width() - 12, 16), Qt.AlignCenter, text)
 
         if self.active_message is None:

@@ -19,7 +19,7 @@ from PyQt5.QtWidgets import QApplication, QPushButton
 from hud_prototype.brand_icons import draw_gemini, draw_gpt
 from hud_prototype.bus_watcher import BusWatcher
 from hud_prototype.hud_window import COLLAPSED_HEIGHT, EXPANDED_HEIGHT, HudWindow
-from hud_prototype.paper_plane import FLIGHT_DURATION_MS, bezier_point, bezier_tangent_angle
+from hud_prototype.paper_plane import FLIGHT_DURATION_MS, IDLE_LABEL, bezier_point, bezier_tangent_angle
 
 
 SCHEMA = """
@@ -453,6 +453,29 @@ class HudWindowTests(unittest.TestCase):
         track.advance(FLIGHT_DURATION_MS)
         self.assertEqual(arrivals, ["codex", "antigravity", "codex"])
         self.assertIsNone(track.active_message)
+
+    def test_idle_label_on_startup_and_reverts_after_flight_hold(self) -> None:
+        track = self.window.track
+        # Startup ignores pre-existing historical DB subjects and shows the fixed idle label.
+        self.assertEqual(track.display_label, IDLE_LABEL)
+        self.assertFalse(track._subject_timer.isActive())
+
+        insert(self.db, message_row(2, subject="Live sync"))
+        self.window.poll_bus()
+        self.assertIsNotNone(track.active_message)
+        self.assertEqual(track.display_label, "Live sync")
+        self.assertFalse(track._subject_timer.isActive())
+
+        # After landing, the subject stays briefly then reverts to the fixed idle label.
+        track.advance(FLIGHT_DURATION_MS)
+        self.assertIsNone(track.active_message)
+        self.assertEqual(track.display_label, "Live sync")
+        self.assertTrue(track._subject_timer.isActive())
+
+        track._subject_timer.start(1)
+        QTest.qWait(30)
+        self.assertEqual(track.display_label, IDLE_LABEL)
+        self.assertFalse(track._subject_timer.isActive())
 
 
 if __name__ == "__main__":

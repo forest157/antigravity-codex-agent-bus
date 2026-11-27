@@ -390,7 +390,6 @@ class HudWindow(QWidget):
         if snapshot.history != self._history:
             self._history = snapshot.history
             self._draw_history()
-            self.track.set_recent_subject(self._history[0].subject if self._history else "")
         for message in snapshot.new_messages:
             self.track.enqueue(message)
 
@@ -522,7 +521,7 @@ class HudWindow(QWidget):
         self._poll_timer.stop()
         self._breath_timer.stop()
         self._working_preview.stop()
-        self.track._timer.stop()
+        self.track.stop()
         super().closeEvent(event)
         self.closed.emit()
 
