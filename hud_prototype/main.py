@@ -7,8 +7,19 @@ import os
 from pathlib import Path
 
 
+def _pid_file_path() -> Path:
+    return Path(__file__).resolve().parent.parent / "hud.pid"
+
+
+def _write_own_pid_file() -> None:
+    try:
+        _pid_file_path().write_text(str(os.getpid()), encoding="ascii")
+    except OSError:
+        pass
+
+
 def _cleanup_own_pid_file() -> None:
-    pid_file = Path(__file__).resolve().parent.parent / "hud.pid"
+    pid_file = _pid_file_path()
     try:
         if pid_file.exists() and pid_file.read_text(encoding="utf-8").strip() == str(os.getpid()):
             pid_file.unlink()
@@ -57,6 +68,7 @@ def main(argv: list[str] | None = None) -> int:
             window.simulate("codex")
 
         QTimer.singleShot(600, demo)
+    _write_own_pid_file()
     try:
         return app.exec_()
     finally:

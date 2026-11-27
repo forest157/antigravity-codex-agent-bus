@@ -31,8 +31,8 @@ if ($DbPath -ne 'auto') {
     $DbPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DbPath)
 }
 
-# Prevent duplicate detached HUD instances
-if ($Detached -and (Test-Path $PidFile)) {
+# Prevent duplicate HUD instances
+if (Test-Path $PidFile) {
     $existingPid = (Get-Content $PidFile -Raw).Trim()
     if ($existingPid -match '^\d+$') {
         $existing = Get-Process -Id ([int]$existingPid) -ErrorAction SilentlyContinue
@@ -85,17 +85,29 @@ if ($Demo) { $hudArgs += '--demo' }
 if ($Detached) {
     $pyDir = Split-Path -Parent $pythonExe
     $pythonw = Join-Path $pyDir 'pythonw.exe'
-    $launchExe = if (Test-Path $pythonw) { $pythonw } else { $pythonExe }
-    $proc = Start-Process -FilePath $launchExe -ArgumentList $hudArgs -WorkingDirectory $AppRoot -WindowStyle Hidden -PassThru
+    if (Test-Path $pythonw) {
+        # pythonw.exe is already a GUI subsystem binary (no console); do NOT pass -WindowStyle Hidden
+        # because SW_HIDE can hide the initial Qt GUI window on Windows.
+        $proc = Start-Process -FilePath $pythonw -ArgumentList $hudArgs -WorkingDirectory $AppRoot -PassThru
+    } else {
+        $proc = Start-Process -FilePath $pythonExe -ArgumentList $hudArgs -WorkingDirectory $AppRoot -WindowStyle Hidden -PassThru
+    }
     Set-Content -Path $PidFile -Value "$($proc.Id)" -Encoding Ascii -NoNewline
     Write-Host "Agent Bus HUD started in background (PID: $($proc.Id))."
     exit 0
 }
 
+$pyDir = Split-Path -Parent $pythonExe
+$pythonw = Join-Path $pyDir 'pythonw.exe'
 Push-Location -LiteralPath $AppRoot
 try {
-    & $pythonExe @hudArgs
-    $exitCode = $LASTEXITCODE
+    if (Test-Path $pythonw) {
+        $proc = Start-Process -FilePath $pythonw -ArgumentList $hudArgs -WorkingDirectory $AppRoot -PassThru -Wait
+        $exitCode = $proc.ExitCode
+    } else {
+        & $pythonExe @hudArgs
+        $exitCode = $LASTEXITCODE
+    }
 } finally {
     Pop-Location
 }

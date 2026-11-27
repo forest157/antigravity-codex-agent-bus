@@ -12,19 +12,21 @@ description: >-
 >
 > *使用说明：运行 `scripts/deploy_production.py --with-hud` 安装时会自动将下面 `<agent-bus-hud目录>` 替换为你的本机实际路径；手动复制使用时请自行替换。*
 
-## 启动悬浮窗（后台无黑框，防重复启动）
+## 启动悬浮窗（桌面独立显示，防重复启动）
 
-运行以下命令（因需在桌面弹出独立 GUI 窗口，若被终端沙箱拦截，请以 `BypassSandbox: true` 运行该单条命令）：
+- 从 Antigravity 通过 `run_command` 启动时，必须设置 **`IsDaemon: true`**、**`BypassSandbox: true`**、**`WaitMsBeforeAsync: 500`**（不要加 `-Detached`，否则命令退出时 Windows 作业对象会回收子进程），执行：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File "<agent-bus-hud目录>\hud_prototype\launch_hud.ps1" -Detached
+powershell -ExecutionPolicy Bypass -File "<agent-bus-hud目录>\hud_prototype\launch_hud.ps1"
 ```
 
 如果用户要求演示一次纸飞机动画，追加 `-Demo`：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File "<agent-bus-hud目录>\hud_prototype\launch_hud.ps1" -Detached -Demo
+powershell -ExecutionPolicy Bypass -File "<agent-bus-hud目录>\hud_prototype\launch_hud.ps1" -Demo
 ```
+
+*(如果用户在自己的普通 PowerShell 终端里手动启动，则可使用 `-Detached` 参数后台脱离终端运行。)*
 
 ## 关闭悬浮窗
 
