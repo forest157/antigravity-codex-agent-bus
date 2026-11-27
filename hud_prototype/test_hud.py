@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
-from PyQt5.QtCore import QPoint, QPointF, QRect, Qt, QTimeLine
+from PyQt5.QtCore import QPoint, QPointF, QRect, Qt, QTimeLine, QTimer
 from PyQt5.QtGui import QImage, QPainter
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QPushButton
@@ -325,10 +325,32 @@ class HudWindowTests(unittest.TestCase):
         self.assertFalse(btn.testAttribute(Qt.WA_TransparentForMouseEvents))
         self.assertFalse(window.grab().isNull())
 
-        # Clicking close button closes HUD without expanding drawer
+        # Clicking close button closes HUD, emits closed signal, and stops timers
+        closed_events: list[bool] = []
+        window.closed.connect(lambda: closed_events.append(True))
         QTest.mouseClick(btn, Qt.LeftButton, pos=btn.rect().center())
         self.assertFalse(window.isVisible())
         self.assertFalse(window.drawer.isVisible())
+        self.assertEqual(closed_events, [True])
+        self.assertFalse(window._poll_timer.isActive())
+        self.assertFalse(window._breath_timer.isActive())
+
+    def test_qt_tool_window_close_exits_app_exec_loop(self) -> None:
+        window = self.window
+        window.closed.connect(self.app.quit)
+        QTimer.singleShot(30, window.close)
+        # Failsafe timer in case quit is not triggered
+        failsafe = QTimer()
+        failsafe.setSingleShot(True)
+        timed_out: list[bool] = []
+        failsafe.timeout.connect(lambda: (timed_out.append(True), self.app.quit()))
+        failsafe.start(2000)
+        try:
+            self.app.exec_()
+        finally:
+            failsafe.stop()
+        self.assertEqual(timed_out, [])
+        self.assertFalse(window.isVisible())
 
     def test_badges_keep_tooltips_and_pass_clicks_through_to_the_capsule(self) -> None:
         gemini = self.window.badges["antigravity"]

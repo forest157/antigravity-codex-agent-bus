@@ -4,6 +4,16 @@ from __future__ import annotations
 
 import argparse
 import os
+from pathlib import Path
+
+
+def _cleanup_own_pid_file() -> None:
+    pid_file = Path(__file__).resolve().parent.parent / "hud.pid"
+    try:
+        if pid_file.exists() and pid_file.read_text(encoding="utf-8").strip() == str(os.getpid()):
+            pid_file.unlink()
+    except OSError:
+        pass
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -18,21 +28,19 @@ def main(argv: list[str] | None = None) -> int:
     from PyQt5.QtCore import Qt, QTimer
     from PyQt5.QtWidgets import QApplication
 
+    QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
+    QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
+
     from .bus_watcher import BusWatcher
     from .hud_window import HudWindow
 
-    app = QApplication.instance()
-    if app is None:
-        QApplication.setAttribute(Qt.AA_EnableHighDpiScaling)
-        QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps)
-        QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
-        app = QApplication(["Agent Bus HUD"])
+    app = QApplication.instance() or QApplication(["Agent Bus HUD"])
     window = HudWindow(BusWatcher(args.db))
+    window.closed.connect(app.quit)
     window.show()
     if args.self_test:
         from PyQt5.QtTest import QTest
 
-        window.preview_working()
         window.simulate("antigravity")
         QTest.qWait(90)
         if window.track.progress <= 0 or window.grab().isNull():
@@ -49,7 +57,10 @@ def main(argv: list[str] | None = None) -> int:
             window.simulate("codex")
 
         QTimer.singleShot(600, demo)
-    return app.exec_()
+    try:
+        return app.exec_()
+    finally:
+        _cleanup_own_pid_file()
 
 
 if __name__ == "__main__":

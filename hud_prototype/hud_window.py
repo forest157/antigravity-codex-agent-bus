@@ -7,7 +7,7 @@ from datetime import datetime
 from html import escape
 from pathlib import PureWindowsPath
 
-from PyQt5.QtCore import QElapsedTimer, QPoint, QPointF, QRect, QRectF, Qt, QTimeLine, QTimer
+from PyQt5.QtCore import QElapsedTimer, QPoint, QPointF, QRect, QRectF, Qt, QTimeLine, QTimer, pyqtSignal
 from PyQt5.QtGui import QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 from PyQt5.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QMenu, QPushButton,
@@ -244,6 +244,8 @@ def _preview(label: QLabel, text: str) -> None:
 
 
 class HudWindow(QWidget):
+    closed = pyqtSignal()
+
     def __init__(self, watcher: BusWatcher):
         flags = Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
         super().__init__(flags=flags)
@@ -515,6 +517,14 @@ class HudWindow(QWidget):
         menu.addAction("退出", self.close)
         menu.exec_(event.globalPos())
         menu.deleteLater()
+
+    def closeEvent(self, event) -> None:
+        self._poll_timer.stop()
+        self._breath_timer.stop()
+        self._working_preview.stop()
+        self.track._timer.stop()
+        super().closeEvent(event)
+        self.closed.emit()
 
     def enterEvent(self, event) -> None:
         self.close_button.set_revealed(True)
