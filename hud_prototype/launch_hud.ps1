@@ -44,29 +44,35 @@ if ($Detached -and (Test-Path $PidFile)) {
     Remove-Item -Force -ErrorAction SilentlyContinue $PidFile
 }
 
-$probe = @'
-import sys
-try:
-    from PyQt5 import QtCore
-except ImportError:
-    sys.exit(1)
-sys.exit(0 if sys.version_info >= (3, 10) else 1)
-'@
+function Resolve-PyQtPython {
+    param(
+        [string]$ExePath,
+        [string[]]$PrefixArgs = @()
+    )
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $probeCode = 'import sys; from PyQt5 import QtCore; assert sys.version_info >= (3, 10); print(sys.executable)'
+        $out = & $ExePath @PrefixArgs -c $probeCode 2>$null
+        if ($LASTEXITCODE -eq 0 -and $out) {
+            return ($out | Select-Object -First 1).Trim()
+        }
+    } catch {
+        return $null
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+    return $null
+}
 
 $pythonExe = $null
 if (Get-Command py -ErrorAction SilentlyContinue) {
-    $resolved = & py -3 -c "import sys; from PyQt5 import QtCore; print(sys.executable)" 2>$null
-    if ($LASTEXITCODE -eq 0 -and $resolved) {
-        $pythonExe = ($resolved | Select-Object -First 1).Trim()
-    }
+    $pythonExe = Resolve-PyQtPython -ExePath 'py' -PrefixArgs @('-3')
 }
 if (-not $pythonExe) {
     foreach ($cmd in @(Get-Command -All python -ErrorAction SilentlyContinue)) {
-        & $cmd.Source -c $probe 2>$null
-        if ($LASTEXITCODE -eq 0) {
-            $pythonExe = $cmd.Source
-            break
-        }
+        $pythonExe = Resolve-PyQtPython -ExePath $cmd.Source
+        if ($pythonExe) { break }
     }
 }
 if (-not $pythonExe) {
