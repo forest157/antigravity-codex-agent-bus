@@ -237,6 +237,7 @@ class TestMultiProcessStdioMCP(unittest.TestCase):
                 "update_status",
                 "bus_status",
                 "ack_message",
+                "hud_control",
             },
         )
 
@@ -986,6 +987,54 @@ class TestCodexPushAndWaitReply(unittest.TestCase):
             if proc.poll() is None:
                 proc.kill()
                 proc.wait(timeout=2)
+
+    def test_hud_control_status_and_non_interactive_desktop_guard(self) -> None:
+        from unittest.mock import patch
+
+        # Create a fake installed HUD directory in temp root
+        hud_root = self.root / "agent-bus-hud"
+        (hud_root / "hud_prototype").mkdir(parents=True)
+        (hud_root / "hud_prototype" / "main.py").write_text("# stub\n", encoding="utf-8")
+        self.cfg.hud_dir = str(hud_root)
+
+        with (
+            patch("agent_bus.hud_control.get_current_desktop_name", return_value="exebox-hidden"),
+            patch("agent_bus.hud_control.find_hud_window", return_value=(0, False)),
+        ):
+            st_resp = self.handler.handle_jsonrpc(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 201,
+                    "method": "tools/call",
+                    "params": {"name": "hud_control", "arguments": {"action": "status"}},
+                }
+            )
+            assert st_resp is not None
+            self.assertFalse(st_resp["result"]["isError"])
+            self.assertIn("exebox-hidden", st_resp["result"]["content"][0]["text"])
+
+            # Start on a non-interactive desktop must refuse gracefully instead of spawning a hidden ghost window!
+            start_resp = self.handler.handle_jsonrpc(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 202,
+                    "method": "tools/call",
+                    "params": {"name": "hud_control", "arguments": {"action": "start"}},
+                }
+            )
+            assert start_resp is not None
+            self.assertIn("非交互桌面", start_resp["result"]["content"][0]["text"])
+
+            stop_resp = self.handler.handle_jsonrpc(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 203,
+                    "method": "tools/call",
+                    "params": {"name": "hud_control", "arguments": {"action": "stop"}},
+                }
+            )
+            assert stop_resp is not None
+            self.assertIn("未运行", stop_resp["result"]["content"][0]["text"])
 
 
 if __name__ == "__main__":

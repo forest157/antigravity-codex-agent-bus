@@ -63,6 +63,7 @@ class BusConfig:
     multi_session_policy: str = "ask"
     codex_executable: str = ""
     codex_home: str = ""
+    hud_dir: str = ""
     codex_push_timeout_sec: int = 30
     default_wait_timeout_sec: int = 180
     antigravity_wait_timeout_sec: int = 60
@@ -131,6 +132,9 @@ class BusConfig:
             ).strip(),
             codex_home=str(
                 os.environ.get("AGENT_BUS_CODEX_HOME") or raw.get("codex_home", "")
+            ).strip(),
+            hud_dir=str(
+                os.environ.get("AGENT_BUS_HUD_DIR") or raw.get("hud_dir", "")
             ).strip(),
             codex_push_timeout_sec=max(5, int(raw.get("codex_push_timeout_sec", 30))),
             default_wait_timeout_sec=int(raw.get("default_wait_timeout_sec", 180)),

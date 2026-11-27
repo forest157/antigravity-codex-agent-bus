@@ -13,6 +13,7 @@ from .codex_push import (
     push_to_codex_queue,
 )
 from .config import BusConfig, default_peer_for, normalize_role
+from .hud_control import hud_start, hud_status, hud_stop
 from .store import BusStore
 
 
@@ -390,6 +391,28 @@ def build_tools_schema(default_role: str | None = None) -> list[dict[str, Any]]:
                 "required": ["message_id"],
             },
         },
+        {
+            "name": "hud_control",
+            "description": (
+                "按需控制本地桌面纸飞机悬浮窗（Gemini ↔ GPT 消息可视化 HUD）。"
+                "仅当用户明确要求打开、演示、查询或关闭悬浮窗时调用，绝不自动启动。"
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["start", "stop", "status"],
+                        "description": "操作类型：start(启动)、stop(关闭)、status(查询当前运行与主桌面可用状态)。",
+                    },
+                    "demo": {
+                        "type": "boolean",
+                        "description": "仅 action='start' 时生效。为 true 时启动后演示一次双向纸飞机飞行，默认 false。",
+                    },
+                },
+                "required": ["action"],
+            },
+        },
     ]
 
 
@@ -511,6 +534,8 @@ class MCPHandler:
                 return self._tool_bus_status(args)
             if name == "ack_message":
                 return self._tool_ack_message(args, effective_role)
+            if name == "hud_control":
+                return self._tool_hud_control(args)
             return self._tool_error(f"未知工具: {name}")
         except (ValueError, PermissionError, FileNotFoundError) as exc:
             return self._tool_error(str(exc))
@@ -912,6 +937,36 @@ class MCPHandler:
             f"✅ 已确认消息 #{msg['id']}（状态: {msg['status']}，项目: {msg['project_dir']}）。",
             structured=msg,
         )
+
+    def _tool_hud_control(self, args: dict[str, Any]) -> dict[str, Any]:
+        action = str(args.get("action") or "").strip().lower()
+        if action not in ("start", "stop", "status"):
+            raise ValueError("`action` 仅支持 'start'、'stop' 或 'status'。")
+
+        if action == "status":
+            st = hud_status(self.config)
+            lines = [
+                f"🖥️ Agent Bus 桌面悬浮窗状态: {'🟢 运行中' if st['running'] else '⚪ 未运行'}",
+                f"- 安装目录: {st['hud_dir'] or '未检测到'}",
+                f"- 进程 PID: {st['pid'] or '-'} | 窗口可见: {st['window_visible']}",
+                f"- 宿主桌面: {st['desktop']}（{'支持直接弹窗' if st['interactive_desktop'] else '非交互桌面，请改用本地终端启动'}）",
+            ]
+            return self._tool_ok("\n".join(lines), structured=st)
+
+        if action == "start":
+            demo = bool(args.get("demo", False))
+            res = hud_start(self.config, demo=demo)
+            icon = "✈️" if res.get("ok") else "⚠️"
+            text = (
+                f"{icon} {res['message']}\n"
+                f"- 目录: {res.get('hud_dir') or '-'}\n"
+                f"- 状态: {res.get('state')} | 窗口可见: {res.get('window_visible')} | 桌面: {res.get('desktop')}"
+            )
+            return self._tool_ok(text, structured=res)
+
+        res = hud_stop(self.config)
+        icon = "✅" if res.get("ok") else "⚠️"
+        return self._tool_ok(f"{icon} {res['message']}", structured=res)
 
     @staticmethod
     def _tool_ok(text: str, structured: Any | None = None) -> dict[str, Any]:

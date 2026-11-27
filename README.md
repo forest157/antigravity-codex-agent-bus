@@ -128,7 +128,7 @@ cd antigravity-codex-agent-bus
 
 ---
 
-## 提供的 10 个 MCP 工具
+## 提供的 11 个 MCP 工具
 
 | 工具名 | 作用 |
 | :--- | :--- |
@@ -142,6 +142,7 @@ cd antigravity-codex-agent-bus
 | `update_status` | 汇报当前实时工作状态与进展 |
 | `bus_status` | 查看活跃项目频道、双方在线状态、会话绑定与白名单配置 |
 | `ack_message` | 显式确认某条消息 |
+| `hud_control` | 按需启停/查询桌面纸飞机悬浮窗（`start` / `stop` / `status`，在主交互桌面弹窗，平时绝不自启） |
 
 ---
 

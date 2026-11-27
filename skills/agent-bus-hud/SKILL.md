@@ -3,35 +3,31 @@ name: agent-bus-hud
 description: >-
   Launch or stop the optional desktop floating HUD widget (Gemini ↔ GPT paper-plane
   message visualizer). Activate ONLY when the user explicitly asks to open, launch,
-  show, demo, or close/stop the Agent Bus floating HUD window. NEVER auto-launch it.
+  show, demo, check, or close/stop the Agent Bus floating HUD window. NEVER auto-launch it.
 ---
 
-# Agent Bus Desktop Floating HUD（按需启动）
+# Agent Bus Desktop Floating HUD（按需启停）
 
-> **原则**：绝不在平时自动启动，仅在用户明确说“打开悬浮窗 / 启动 HUD / 关掉悬浮窗”时执行。
->
-> *使用说明：运行 `scripts/deploy_production.py --with-hud` 安装时会自动将下面 `<agent-bus-hud目录>` 替换为你的本机实际路径；手动复制使用时请自行替换。*
+> **铁律**：绝不在平时自动启动，仅在用户明确说“打开悬浮窗 / 演示悬浮窗 / 查看悬浮窗状态 / 关闭悬浮窗”时执行。
+> 切勿用 `run_command` 拉起桌面 GUI（Windows 下 `run_command` 位于隐藏桌面 `exebox-*`），应直接调用运行在主交互桌面 `WinSta0\Default` 上的 **`agent-bus` MCP 工具 `hud_control`**！
 
-## 启动悬浮窗（桌面独立显示，防重复启动）
+## 1. 启动悬浮窗（主桌面直接弹出，防重复）
 
-- 从 Antigravity 通过 `run_command` 启动时，必须设置 **`IsDaemon: true`**、**`BypassSandbox: true`**、**`WaitMsBeforeAsync: 500`**（不要加 `-Detached`，否则命令退出时 Windows 作业对象会回收子进程），执行：
+- 普通启动：调用 `agent-bus` 的 `hud_control(action="start")`
+- 启动并演示一次双向纸飞机动画：调用 `agent-bus` 的 `hud_control(action="start", demo=true)`
 
-```powershell
-powershell -ExecutionPolicy Bypass -File "<agent-bus-hud目录>\hud_prototype\launch_hud.ps1"
-```
+## 2. 查询状态
 
-如果用户要求演示一次纸飞机动画，追加 `-Demo`：
+- 调用 `agent-bus` 的 `hud_control(action="status")`
 
-```powershell
-powershell -ExecutionPolicy Bypass -File "<agent-bus-hud目录>\hud_prototype\launch_hud.ps1" -Demo
-```
+## 3. 关闭悬浮窗
 
-*(如果用户在自己的普通 PowerShell 终端里手动启动，则可使用 `-Detached` 参数后台脱离终端运行。)*
+- 调用 `agent-bus` 的 `hud_control(action="stop")`（或提示用户鼠标悬停悬浮窗顶部中央点 `×` 关闭）
 
-## 关闭悬浮窗
+## 4. 兜底提示
 
-用户也可以直接将鼠标移到悬浮窗上，点击顶部中央浮现的 `×` 按钮关闭；或通过命令关闭：
+如果当前 `agent-bus` MCP 尚未加载 `hud_control`（需重载 IDE 窗口）或宿主处于非交互桌面（如 Remote SSH），直接提示用户在本地普通 PowerShell 终端运行：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File "<agent-bus-hud目录>\hud_prototype\launch_hud.ps1" -Stop
+powershell -ExecutionPolicy Bypass -File "<agent-bus-hud目录>\hud_prototype\launch_hud.ps1" -Detached
 ```

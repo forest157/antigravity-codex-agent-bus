@@ -10,6 +10,7 @@
   "multi_session_policy": "ask",
   "codex_executable": "",
   "codex_home": "",
+  "hud_dir": "",
   "codex_push_timeout_sec": 30,
   "default_wait_timeout_sec": 180,
   "antigravity_wait_timeout_sec": 60,
