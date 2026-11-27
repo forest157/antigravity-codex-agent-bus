@@ -118,6 +118,14 @@ cd antigravity-codex-agent-bus
 .\hud_prototype\launch_hud.ps1 -Stop
 ```
 
+### 6. 配套 Antigravity 按需 Skills（`skills/`）
+
+仓库直接附带两套渐进式按需加载的 Antigravity Skill（平时不触发、零上下文负担）：
+- [skills/codex-collab/SKILL.md](skills/codex-collab/SKILL.md)：派单给 Codex、多会话标题点选绑定、不占输入框的“验收/查收”工作流；
+- [skills/agent-bus-hud/SKILL.md](skills/agent-bus-hud/SKILL.md)：按需口令启停桌面纸飞机悬浮窗（绝不自启）。
+
+使用 `python scripts\deploy_production.py --with-hud` 部署时会自动将两套 Skill（带真实本机路径）安装到 `~/.gemini/config/skills/`。
+
 ---
 
 ## 提供的 10 个 MCP 工具
@@ -166,6 +174,9 @@ cd antigravity-codex-agent-bus
 │   ├── start_http_bus.ps1       # 启动 Streamable HTTP 服务
 │   ├── start_monitor.ps1        # 仅启动网页监控面板
 │   └── stop_bus.ps1             # 停止后台 HTTP 服务
+├── skills/                      # 配套 Antigravity 按需 Skills
+│   ├── codex-collab/SKILL.md    # 零轮询派单、多会话点选与验收 Skill
+│   └── agent-bus-hud/SKILL.md   # 桌面纸飞机悬浮窗按需启停 Skill
 ├── prompts/                     # 双方协作话术与可选长期规则模板
 ├── tests/
 │   └── test_agent_bus.py        # MCP 单元、多进程 Stdio、Streamable HTTP 与配置器测试
