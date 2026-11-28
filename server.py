@@ -6,6 +6,7 @@ import argparse
 import os
 import signal
 import sys
+import threading
 from pathlib import Path
 
 from agent_bus import __version__
@@ -95,13 +96,33 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         # Allow longer wait windows explicitly in CLI background wakeup mode.
         config.max_wait_timeout_sec = max(config.max_wait_timeout_sec, int(args.timeout))
-        res = store.wait_message(
-            project_dir=args.project,
-            role=args.role,
-            timeout_sec=int(args.timeout),
-            limit=10,
-            after_id=int(args.after_id),
-        )
+        cancel_event = threading.Event()
+
+        def _cancel_wait(_signum: int, _frame: object) -> None:
+            cancel_event.set()
+
+        for sig_name in ("SIGINT", "SIGTERM"):
+            sig = getattr(signal, sig_name, None)
+            if sig is not None:
+                try:
+                    signal.signal(sig, _cancel_wait)
+                except (ValueError, OSError):
+                    pass
+
+        try:
+            res = store.wait_message(
+                project_dir=args.project,
+                role=args.role,
+                timeout_sec=int(args.timeout),
+                limit=10,
+                after_id=int(args.after_id),
+                cancel_event=cancel_event,
+            )
+        except KeyboardInterrupt:
+            store.update_presence(args.project, args.role, "idle", "监听已取消")
+            return 130
+        if res.get("cancelled"):
+            return 130
         if res["messages"]:
             out = _format_received_messages(
                 res["messages"],

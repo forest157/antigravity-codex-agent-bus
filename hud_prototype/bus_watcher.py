@@ -24,24 +24,80 @@ WAITING_STALE_SECONDS = 35
 WORKING_STALE_SECONDS = 1200
 OFFLINE_STALE_SECONDS = 3600
 LIVE_ACTIVITY_STALE_SECONDS = 900
-TAIL_READ_BYTES = 24576
+TAIL_READ_BYTES = 32768
+MAX_TAIL_READ_BYTES = 524288
+CODEX_MAX_DAY_DIRS = 5
+CODEX_MAX_CANDIDATES = 40
+CODEX_CACHE_MIN_BYTES = 4096
+
+_CODEX_IDLE_EVENTS = frozenset({"task_complete", "turn_aborted", "turn_complete"})
+_CODEX_WAITING_EVENTS = frozenset({
+    "exec_approval_request",
+    "apply_patch_approval_request",
+    "request_user_input",
+    "elicitation_request",
+})
+_CODEX_WORKING_EVENTS = frozenset({
+    "task_started",
+    "turn_started",
+    "user_message",
+    "agent_reasoning",
+    "exec_command_begin",
+    "exec_command_end",
+    "mcp_tool_call_begin",
+    "mcp_tool_call_end",
+    "patch_apply_begin",
+    "patch_apply_end",
+    "thread_settings_applied",
+})
+_CODEX_WORKING_RESPONSE_ITEMS = frozenset({
+    "function_call",
+    "function_call_output",
+    "custom_tool_call",
+    "custom_tool_call_output",
+    "local_shell_call",
+    "web_search_call",
+    "reasoning",
+    "compaction",
+})
+_ANTIGRAVITY_WAITING_TOOLS = frozenset({"ask_question"})
 
 
-def _read_tail_jsonl(path: Path, max_bytes: int = TAIL_READ_BYTES) -> list[dict]:
-    """Read and parse the last few JSONL records from a file without loading the whole file."""
+def _is_waiting_tool_name(name: object) -> bool:
+    if not isinstance(name, str) or not name:
+        return False
+    low = name.strip().lower()
+    return low == "request_user_input" or low == "wait_message" or low.endswith("__wait_message") or low.endswith(".wait_message")
+
+
+def _merge_live_state(db_state: str, live_state: str | None) -> str:
+    """Combine SQLite bus presence with local transcript/rollout live state."""
+    # Active bus 'waiting' heartbeat (wait_message / --wait-reply, 5s refresh, 35s TTL)
+    # must not be clobbered to 'working' by the in-flight tool call in transcripts.
+    if db_state == "waiting":
+        return "waiting"
+    if live_state in ("working", "waiting"):
+        return live_state
+    if live_state == "idle":
+        return "idle"
+    return db_state
+
+
+def _parse_iso_timestamp(value: object) -> float | None:
+    if not isinstance(value, str) or not value:
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
     try:
-        size = path.stat().st_size
-        if size <= 0:
-            return []
-        with path.open("rb") as fh:
-            if size > max_bytes:
-                fh.seek(size - max_bytes)
-                # Drop potentially truncated first line
-                fh.readline()
-            chunk = fh.read().decode("utf-8", errors="replace")
-    except OSError:
-        return []
+        return datetime.fromisoformat(text).timestamp()
+    except (ValueError, OSError, OverflowError):
+        return None
 
+
+def _parse_jsonl_chunk(chunk: str) -> list[dict]:
     records: list[dict] = []
     for line in chunk.splitlines():
         line = line.strip()
@@ -54,6 +110,35 @@ def _read_tail_jsonl(path: Path, max_bytes: int = TAIL_READ_BYTES) -> list[dict]
         if isinstance(obj, dict):
             records.append(obj)
     return records
+
+
+def _read_tail_jsonl(
+    path: Path,
+    max_bytes: int = TAIL_READ_BYTES,
+    *,
+    expand_to: int = MAX_TAIL_READ_BYTES,
+) -> list[dict]:
+    """Read and parse tail JSONL records, expanding the window if a single line exceeds max_bytes."""
+    try:
+        with path.open("rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            if size <= 0:
+                return []
+            limit = max(max_bytes, expand_to)
+            window = min(size, max_bytes)
+            while True:
+                fh.seek(size - window)
+                if size > window:
+                    # Drop potentially truncated first line
+                    fh.readline()
+                chunk = fh.read().decode("utf-8", errors="replace")
+                records = _parse_jsonl_chunk(chunk)
+                if records or window >= size or window >= limit:
+                    return records
+                window = min(size, limit, window * 4)
+    except OSError:
+        return []
 
 
 def _probe_antigravity_live_state(brain_dir: Path, now: float) -> str | None:
@@ -98,7 +183,22 @@ def _probe_antigravity_live_state(brain_dir: Path, now: float) -> str | None:
 
         status = str(last_rec.get("status") or "").upper()
         step_type = str(last_rec.get("type") or "").upper()
-        has_tools = bool(last_rec.get("tool_calls"))
+        raw_tools = last_rec.get("tool_calls") or []
+        tool_names = [
+            str(tc.get("name") or "")
+            for tc in raw_tools
+            if isinstance(tc, dict) and tc.get("name")
+        ]
+        has_tools = bool(raw_tools)
+
+        # Waiting (suspended on user prompt or explicit WAITING status):
+        if age <= LIVE_ACTIVITY_STALE_SECONDS:
+            if status == "WAITING" or (
+                step_type == "PLANNER_RESPONSE"
+                and tool_names
+                and all(name in _ANTIGRAVITY_WAITING_TOOLS for name in tool_names)
+            ):
+                return "waiting"
 
         # Working if:
         # - step is actively RUNNING, or
@@ -116,79 +216,168 @@ def _probe_antigravity_live_state(brain_dir: Path, now: float) -> str | None:
     return "idle" if any_idle else None
 
 
-def _probe_codex_live_state(sessions_dir: Path, now: float) -> str | None:
-    """Inspect the latest Codex rollout JSONL files to detect real-time working/idle state."""
+def _classify_codex_turn_state(records: list[dict]) -> tuple[str | None, float | None]:
+    """Return (turn_state, latest_record_timestamp) from tail Codex rollout records."""
+    latest_ts: float | None = None
+    turn_state: str | None = None
+    for rec in reversed(records):
+        if latest_ts is None:
+            latest_ts = _parse_iso_timestamp(rec.get("timestamp"))
+        if turn_state is not None:
+            if latest_ts is not None:
+                break
+            continue
+
+        rtype = rec.get("type")
+        payload = rec.get("payload") if isinstance(rec.get("payload"), dict) else {}
+        ptype = str(payload.get("type") or "")
+        if rtype == "event_msg":
+            if ptype in _CODEX_IDLE_EVENTS:
+                turn_state = "idle"
+            elif ptype in _CODEX_WAITING_EVENTS:
+                turn_state = "waiting"
+            elif ptype == "mcp_tool_call_begin":
+                invocation = payload.get("invocation") if isinstance(payload.get("invocation"), dict) else {}
+                tool_name = invocation.get("tool") or payload.get("tool") or payload.get("name")
+                turn_state = "waiting" if _is_waiting_tool_name(tool_name) else "working"
+            elif ptype in _CODEX_WORKING_EVENTS:
+                turn_state = "working"
+            elif ptype == "agent_message" and payload.get("phase") != "final_answer":
+                turn_state = "working"
+        elif rtype in ("turn_context", "compacted"):
+            turn_state = "working"
+        elif rtype == "response_item":
+            if ptype in ("function_call", "custom_tool_call") and _is_waiting_tool_name(payload.get("name")):
+                turn_state = "waiting"
+            elif ptype in _CODEX_WORKING_RESPONSE_ITEMS:
+                turn_state = "working"
+            elif ptype == "message":
+                role = payload.get("role")
+                if role == "user":
+                    turn_state = "working"
+                elif role == "assistant" and payload.get("phase") == "commentary":
+                    turn_state = "working"
+    return turn_state, latest_ts
+
+
+def _inspect_codex_rollout(
+    rollout_path: Path,
+    mtime: float,
+    mtime_ns: int,
+    cache: dict[Path, tuple[int, int, float, str | None]] | None = None,
+) -> tuple[float, str | None] | None:
+    """Inspect a Codex rollout tail using true EOF size and record timestamps (Windows NTFS safe)."""
+    try:
+        with rollout_path.open("rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            if size <= 0:
+                return None
+            if cache is not None and size >= CODEX_CACHE_MIN_BYTES:
+                cached = cache.get(rollout_path)
+                if cached is not None and cached[0] == size and cached[1] == mtime_ns:
+                    return cached[2], cached[3]
+
+            window = min(size, TAIL_READ_BYTES)
+            turn_state: str | None = None
+            latest_ts: float | None = None
+            while True:
+                fh.seek(size - window)
+                if size > window:
+                    fh.readline()
+                chunk = fh.read().decode("utf-8", errors="replace")
+                records = _parse_jsonl_chunk(chunk)
+                if records:
+                    turn_state, rec_ts = _classify_codex_turn_state(records)
+                    if rec_ts is not None and (latest_ts is None or rec_ts > latest_ts):
+                        latest_ts = rec_ts
+                if turn_state is not None or window >= size or window >= MAX_TAIL_READ_BYTES:
+                    break
+                window = min(size, MAX_TAIL_READ_BYTES, window * 4)
+    except OSError:
+        return None
+
+    effective_ts = max(mtime, latest_ts) if latest_ts is not None else mtime
+    if cache is not None and size >= CODEX_CACHE_MIN_BYTES:
+        cache[rollout_path] = (size, mtime_ns, effective_ts, turn_state)
+    return effective_ts, turn_state
+
+
+def _probe_codex_live_state(
+    sessions_dir: Path,
+    now: float,
+    cache: dict[Path, tuple[int, int, float, str | None]] | None = None,
+) -> str | None:
+    """Inspect recent Codex rollout JSONL files to detect real-time working/idle state."""
     if not sessions_dir.is_dir():
         return None
 
     # Find the most recent date leaf directories (YYYY/MM/DD) quickly without scanning old archives.
-    day_dirs: list[Path] = []
+    day_dirs: list[tuple[tuple[str, str, str], Path]] = []
     try:
-        years = sorted((p for p in sessions_dir.iterdir() if p.is_dir()), reverse=True)
+        years = sorted((p for p in sessions_dir.iterdir() if p.is_dir()), key=lambda p: p.name, reverse=True)
         for y in years[:2]:
-            months = sorted((p for p in y.iterdir() if p.is_dir()), reverse=True)
-            for m in months[:2]:
-                days = sorted((p for p in m.iterdir() if p.is_dir()), reverse=True)
-                day_dirs.extend(days[:2])
-                if len(day_dirs) >= 3:
+            months = sorted((p for p in y.iterdir() if p.is_dir()), key=lambda p: p.name, reverse=True)
+            for m in months[:3]:
+                days = sorted((p for p in m.iterdir() if p.is_dir()), key=lambda p: p.name, reverse=True)
+                for d in days:
+                    day_dirs.append(((y.name, m.name, d.name), d))
+                    if len(day_dirs) >= CODEX_MAX_DAY_DIRS:
+                        break
+                if len(day_dirs) >= CODEX_MAX_DAY_DIRS:
                     break
-            if len(day_dirs) >= 3:
+            if len(day_dirs) >= CODEX_MAX_DAY_DIRS:
                 break
     except OSError:
         return None
 
-    recent: list[tuple[float, Path]] = []
-    for d in day_dirs:
+    # Do NOT filter out candidates by st_mtime alone: on Windows NTFS, Codex keeps
+    # rollout-*.jsonl open across turns and NTFS freezes st_mtime until handle close.
+    candidates: list[tuple[tuple[str, str, str], float, int, str, Path]] = []
+    for day_key, d in day_dirs:
         try:
             with os.scandir(d) as entries:
                 for entry in entries:
                     if not entry.name.endswith(".jsonl"):
                         continue
                     try:
-                        mtime = entry.stat().st_mtime
+                        st = entry.stat()
                     except OSError:
                         continue
-                    if now - mtime <= OFFLINE_STALE_SECONDS:
-                        recent.append((mtime, Path(entry.path)))
+                    candidates.append((day_key, st.st_mtime, st.st_mtime_ns, entry.name, Path(entry.path)))
         except OSError:
             continue
 
-    if not recent:
+    if not candidates:
         return None
-    recent.sort(key=lambda item: item[0], reverse=True)
+    candidates.sort(key=lambda item: (item[0], item[1], item[3]), reverse=True)
+    selected = candidates[:CODEX_MAX_CANDIDATES]
 
+    if cache is not None:
+        keep = {item[4] for item in selected}
+        for stale in list(cache):
+            if stale not in keep:
+                cache.pop(stale, None)
+
+    any_waiting = False
     any_idle = False
-    for mtime, rollout_path in recent[:5]:
-        age = now - mtime
-        records = _read_tail_jsonl(rollout_path)
-        if not records:
+    for _day_key, mtime, mtime_ns, _name, rollout_path in selected:
+        inspected = _inspect_codex_rollout(rollout_path, mtime, mtime_ns, cache)
+        if inspected is None:
             continue
-
-        # Determine whether the most recent turn event is active or finished.
-        turn_state: str | None = None
-        for rec in reversed(records):
-            rtype = rec.get("type")
-            payload = rec.get("payload") if isinstance(rec.get("payload"), dict) else {}
-            ptype = str(payload.get("type") or "")
-            if rtype == "event_msg":
-                if ptype in ("task_complete", "turn_aborted"):
-                    turn_state = "idle"
-                    break
-                if ptype in ("task_started", "user_message", "agent_reasoning", "exec_command_begin", "mcp_tool_call_begin"):
-                    turn_state = "working"
-                    break
-            elif rtype == "response_item":
-                if ptype in ("function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output", "reasoning"):
-                    turn_state = "working"
-                    break
-                if ptype == "message" and payload.get("role") == "user":
-                    turn_state = "working"
-                    break
-
+        effective_ts, turn_state = inspected
+        age = max(0.0, now - effective_ts)
+        if age > OFFLINE_STALE_SECONDS:
+            continue
         if turn_state == "working" and age <= LIVE_ACTIVITY_STALE_SECONDS:
             return "working"
-        any_idle = True
+        if turn_state == "waiting" and age <= LIVE_ACTIVITY_STALE_SECONDS:
+            any_waiting = True
+        else:
+            any_idle = True
 
+    if any_waiting:
+        return "waiting"
     return "idle" if any_idle else None
 
 
@@ -386,6 +575,7 @@ class BusWatcher:
         )
         self._brain_dir = antigravity_brain_dir or _default_antigravity_brain_dir()
         self._codex_sessions_dir = codex_sessions_dir or _default_codex_sessions_dir()
+        self._codex_probe_cache: dict[Path, tuple[int, int, float, str | None]] = {}
         self.poll()
 
     def poll(self) -> Snapshot:
@@ -413,16 +603,10 @@ class BusWatcher:
 
         if self._enable_live_probes:
             agy_live = _probe_antigravity_live_state(self._brain_dir, now)
-            if agy_live == "working":
-                states["antigravity"] = "working"
-            elif agy_live == "idle" and states["antigravity"] != "waiting":
-                states["antigravity"] = "idle"
+            states["antigravity"] = _merge_live_state(states["antigravity"], agy_live)
 
-            cdx_live = _probe_codex_live_state(self._codex_sessions_dir, now)
-            if cdx_live == "working":
-                states["codex"] = "working"
-            elif cdx_live == "idle" and states["codex"] != "waiting":
-                states["codex"] = "idle"
+            cdx_live = _probe_codex_live_state(self._codex_sessions_dir, now, self._codex_probe_cache)
+            states["codex"] = _merge_live_state(states["codex"], cdx_live)
 
         return Snapshot(self._history, new_messages, states)
 

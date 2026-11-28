@@ -236,6 +236,113 @@ class BusWatcherTests(unittest.TestCase):
         self.assertEqual(states_done["antigravity"], "idle")
         self.assertEqual(states_done["codex"], "idle")
 
+    def test_codex_pause_resume_with_stale_ntfs_mtime_and_large_lines(self) -> None:
+        create_database(self.db)
+        base = self.db.parent
+        sessions = base / "codex_sessions" / "2026" / "11" / "28"
+        sessions.mkdir(parents=True)
+        now = time.time()
+        iso_now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
+
+        # Spawn 8 newer idle guardian subagent rollouts to verify main session is never evicted.
+        for idx in range(8):
+            sub = sessions / f"rollout-2026-11-28T22-10-0{idx}-sub-{idx}.jsonl"
+            sub.write_text(
+                f'{{"timestamp": "{iso_now}", "type": "event_msg", "payload": {{"type": "task_complete"}}}}\n',
+                encoding="utf-8",
+            )
+
+        main_rollout = sessions / "rollout-2026-11-28T22-00-00-main.jsonl"
+        # Simulate Windows NTFS keeping st_mtime frozen 2 hours in the past while Codex appends.
+        frozen_mtime = now - 7200
+        main_rollout.write_text(
+            f'{{"timestamp": "{iso_now}", "type": "event_msg", "payload": {{"type": "turn_aborted"}}}}\n',
+            encoding="utf-8",
+        )
+        os.utime(main_rollout, (frozen_mtime, frozen_mtime))
+
+        watcher = BusWatcher(
+            self.db,
+            enable_live_probes=True,
+            antigravity_brain_dir=base / "empty_brain",
+            codex_sessions_dir=base / "codex_sessions",
+        )
+        self.assertEqual(watcher.poll().states["codex"], "idle")
+
+        # User resends instruction after manual pause (including an oversized >40KB line) with mtime still frozen!
+        big_text = "x" * 45000
+        with main_rollout.open("a", encoding="utf-8") as fh:
+            fh.write(f'{{"timestamp": "{iso_now}", "type": "event_msg", "payload": {{"type": "thread_settings_applied"}}}}\n')
+            fh.write(f'{{"timestamp": "{iso_now}", "type": "event_msg", "payload": {{"type": "task_started"}}}}\n')
+            fh.write(f'{{"timestamp": "{iso_now}", "type": "turn_context", "payload": {{"cwd": "E:/proj"}}}}\n')
+            fh.write(f'{{"timestamp": "{iso_now}", "type": "response_item", "payload": {{"type": "message", "role": "user", "text": "{big_text}"}}}}\n')
+        os.utime(main_rollout, (frozen_mtime, frozen_mtime))
+        self.assertEqual(watcher.poll().states["codex"], "working")
+
+        # Mid-turn commentary + patch_apply_end + token_count keeps working state.
+        with main_rollout.open("a", encoding="utf-8") as fh:
+            fh.write(f'{{"timestamp": "{iso_now}", "type": "event_msg", "payload": {{"type": "patch_apply_end"}}}}\n')
+            fh.write(f'{{"timestamp": "{iso_now}", "type": "event_msg", "payload": {{"type": "agent_message", "phase": "commentary"}}}}\n')
+            fh.write(f'{{"timestamp": "{iso_now}", "type": "event_msg", "payload": {{"type": "token_count"}}}}\n')
+        os.utime(main_rollout, (frozen_mtime, frozen_mtime))
+        self.assertEqual(watcher.poll().states["codex"], "working")
+
+        # Completing the turn immediately flips back to idle even while st_mtime stays frozen.
+        with main_rollout.open("a", encoding="utf-8") as fh:
+            fh.write(f'{{"timestamp": "{iso_now}", "type": "event_msg", "payload": {{"type": "task_complete"}}}}\n')
+        os.utime(main_rollout, (frozen_mtime, frozen_mtime))
+        self.assertEqual(watcher.poll().states["codex"], "idle")
+
+    def test_waiting_state_preserved_during_wait_message_and_interactive_prompts(self) -> None:
+        create_database(self.db)
+        base = self.db.parent
+        brain = base / "brain"
+        conv_log = brain / "conv-wait" / ".system_generated" / "logs" / "transcript.jsonl"
+        conv_log.parent.mkdir(parents=True)
+        sessions = base / "codex_sessions" / "2026" / "11" / "28"
+        sessions.mkdir(parents=True)
+        rollout = sessions / "rollout-2026-11-28T22-25-00-wait.jsonl"
+        now = time.time()
+        iso_now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
+
+        # 1. Both agents calling MCP wait_message: transcript looks like active tool call,
+        #    but DB presence has a live 'waiting' heartbeat -> must show 'waiting' (not clobbered to 'working').
+        conv_log.write_text(
+            '{"step_index": 1, "type": "PLANNER_RESPONSE", "status": "DONE", "tool_calls": [{"name": "call_mcp_tool"}]}\n',
+            encoding="utf-8",
+        )
+        rollout.write_text(
+            f'{{"timestamp": "{iso_now}", "type": "response_item", "payload": {{"type": "function_call", "name": "mcp__agent-bus__wait_message"}}}}\n',
+            encoding="utf-8",
+        )
+        write_presence(self.db, "antigravity", "waiting", now, "正在待命监听新消息...")
+        write_presence(self.db, "codex", "waiting", now, "正在待命监听新消息...")
+
+        watcher = BusWatcher(
+            self.db,
+            enable_live_probes=True,
+            antigravity_brain_dir=brain,
+            codex_sessions_dir=base / "codex_sessions",
+        )
+        states = watcher.poll().states
+        self.assertEqual(states["antigravity"], "waiting")
+        self.assertEqual(states["codex"], "waiting")
+
+        # 2. Without DB 'waiting', interactive ask_question (Antigravity) and approval/input request (Codex) show 'waiting'.
+        write_presence(self.db, "antigravity", "idle", now)
+        write_presence(self.db, "codex", "idle", now)
+        conv_log.write_text(
+            '{"step_index": 2, "type": "PLANNER_RESPONSE", "status": "DONE", "tool_calls": [{"name": "ask_question"}]}\n',
+            encoding="utf-8",
+        )
+        rollout.write_text(
+            f'{{"timestamp": "{iso_now}", "type": "event_msg", "payload": {{"type": "exec_approval_request"}}}}\n',
+            encoding="utf-8",
+        )
+        states_prompt = watcher.poll().states
+        self.assertEqual(states_prompt["antigravity"], "waiting")
+        self.assertEqual(states_prompt["codex"], "waiting")
+
 
 class BezierTests(unittest.TestCase):
     def test_endpoints_and_midpoint(self) -> None:

@@ -1,206 +1,217 @@
 # Agent Bus MCP + Desktop Floating HUD
 
-> **让 Antigravity（Gemini）与 Codex（GPT）在同一个 IDE 窗口里零轮询、可视化透明协作，并附带灵动岛风格桌面纸飞机悬浮窗。**
+<p align="center">
+  <b>English</b> | <a href="README.zh-CN.md">简体中文</a>
+</p>
+
+> **Zero-polling, transparent side-by-side collaboration between Antigravity (Gemini) and Codex (GPT) inside the same IDE window, paired with an optional Dynamic-Island-style paper-plane desktop HUD.**
 
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![MCP Protocol](https://img.shields.io/badge/MCP-Stdio%20%7C%20Streamable%20HTTP-10A37F)](https://modelcontextprotocol.io/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-本仓库包含两款相互解耦、可独立按需使用的本地开发协作工具：
+This repository provides two decoupled, on-demand local collaboration tools:
 
-1. **Agent Bus MCP**（`agent_bus/` + `server.py`）：零第三方依赖的本地 MCP 协作总线，打通 **Antigravity** 与 **Codex**（同时兼容 **VS Code / Antigravity IDE 侧边栏、桌面端与 CLI**），通过官方 `codex queue` 实现**平时 0 轮询、0 token 浪费**的实时推送。
-2. **Agent Bus Desktop HUD**（`hud_prototype/`）：参考 [agent-hud-open](https://github.com/jazzenchen/agent-hud-open) 设计的暗黑黑曜石灵动岛悬浮窗（PyQt5 矢量绘制），实时监听总线 SQLite WAL，用 **Gemini 四角星 ↔ 折纸纸飞机 ↔ OpenAI 六瓣花** 直观呈现双方消息传递与实时状态。
-
----
-
-## 核心特性
-
-### 1. Agent Bus MCP（双 Agent 零轮询协作总线）
-- **零轮询原生 Push（平时 0 浪费）**：Antigravity 调用 `send_message` 时，底层自动调用官方原生 `codex queue --thread <UUID> --message ...` 直接把指令推进右侧空闲的 Codex 侧边栏——就像你亲手敲回车一样立即响应；平时双方完全静默，**0 挂起、0 token 消耗**。
-- **窗口透明可见，拒绝黑盒调用**：接收方在原装侧边栏中完整展示收到的指令并现场执行改码/测试，你切标签即可全程围观、随时插话。
-- **多会话标题点选防迷路**：自动解析 `~/.codex/sessions/` 中同项目的 Codex 会话标题（过滤系统包装标签与 subagent）。若同项目存在多个未绑定对话，默认暂停推送并返回所有候选标题与活跃时间让你点选；选定后自动持久化绑定，随时可用 `unbind_codex_session` 解绑。
-- **严格按项目目录隔离 & 零项目污染**：自动规范化路径大小写与斜杠，支持 `config.json` 白名单（`allowed_projects`）；SQLite WAL 数据库与 JSONL 审计日志全部保存在工具目录内，**绝不向业务项目写入任何临时文档**，也绝不会在 C 盘新建业务对话。
-- **双传输模式互通 & 免手动启动**：
-  - **Stdio 共享数据库模式（默认推荐）**：客户端打开即自动运行，跨进程共享同一份 SQLite WAL 数据库，无需维护常驻守护进程；
-  - **Streamable HTTP 模式**：支持标准 `/mcp` 端点及内置暗色系 **Live Monitor** 网页监控面板（`http://127.0.0.1:8765/`）。
-- **零第三方依赖**：MCP 服务端仅使用 Python 标准库，开箱即用。
-
-### 2. Agent Bus Desktop HUD（灵动岛纸飞机悬浮窗）
-- **黑曜石玻璃胶囊**：`356×48` 无边框半透明置顶胶囊，带 `10px` 柔和外阴影、细玻璃高光与 Windows 高分屏（125%/150%+）锐利渲染。
-- **原生矢量品牌图标**：左侧 **Google Gemini 渐变四角星**，右侧 **OpenAI/GPT 六瓣交错花结**（纯 `QPainterPath` 绘制）。
-- **图标正上方悬浮状态微胶囊**：实时展示 `工作中`（琥珀金 1.8s 呼吸光晕）/ `待命` / `空闲` / `离线`，带智能状态自动回落，不卡假忙。
-- **二次贝塞尔纸飞机动画**：60fps 矢量折纸纸飞机沿曲线切线自动转向，蓝紫尾迹（Gemini → GPT）与翠绿尾迹（GPT → Gemini）配微光粒子与抵达节点扩散涟漪。
-- **极简交互**：左键拖拽移动、单击展开/收起最近 8 条消息抽屉、**鼠标悬停时顶部中央丝滑浮现 `×` 关闭按钮**（平时完全隐藏），右键菜单支持模拟双向飞行与预览工作动效。
-- **完全按需启动**：只读 SQLite WAL（`?mode=ro`）零锁竞争，不绑定 MCP 生命周期，配合按需 Skill 做到“叫开才开”。
+1. **Agent Bus MCP** (`agent_bus/` + `server.py`): A zero-dependency local MCP collaboration bus connecting **Antigravity** and **Codex** (compatible with **VS Code / Antigravity IDE sidebars, desktop apps, and CLI**). Powered by official `codex queue`, it delivers messages in real time with **zero idle polling and zero wasted tokens**.
+2. **Agent Bus Desktop HUD** (`hud_prototype/`): An obsidian Dynamic-Island-style floating desktop widget (pure PyQt5 vector rendering, inspired by [agent-hud-open](https://github.com/jazzenchen/agent-hud-open)) that watches SQLite WAL + local transcripts read-only and visualizes **Gemini 4-point star ↔ origami paper plane ↔ OpenAI 6-petal blossom** activity in real time.
 
 ---
 
-## 架构总览
+## Key Features
+
+### 1. Agent Bus MCP (Zero-Polling Dual-Agent Bus)
+- **Native Zero-Polling Push**: When Antigravity calls `send_message`, the bus invokes the native `codex queue --thread <UUID> --message ...` binary to push instructions directly into an idle Codex sidebar session — waking it immediately without holding any background loops or wasting tokens when idle.
+- **Full Transparency (No Opaque Subprocess Wrappers)**: The receiving agent prints the incoming task visibly inside its native sidebar and runs edits/tests live so you can watch every step or chime in at any time.
+- **Multi-Session Title Picker & Persistent Binding**: Automatically parses Codex rollout titles under `~/.codex/sessions/` (skipping system wrapper tags and subagent sessions). When multiple unbound sessions exist for the same workspace, it pauses and returns candidate titles + timestamps (`NEEDS_SESSION_CHOICE`) for interactive selection, then persists the binding (with `unbind_codex_session` to release anytime).
+- **Strict Workspace Isolation & Zero Repo Pollution**: Canonicalizes Windows path casing/slashes and supports an explicit `allowed_projects` allowlist in `config.json`. All SQLite WAL state and JSONL audit logs live inside the tool directory (`data/`), never writing temporary files into your business repos or creating sessions on `C:`.
+- **Dual Transports (Zero Daemon by Default)**:
+  - **Shared SQLite WAL Stdio Mode (Recommended)**: Auto-managed by MCP clients with cross-process SQLite WAL sharing — no persistent background server required.
+  - **Streamable HTTP Mode**: Exposes standard `/mcp` plus a built-in dark **Live Monitor** web dashboard (`http://127.0.0.1:8765/`).
+- **Zero Third-Party Dependencies**: The MCP server uses only the Python 3.10+ standard library.
+
+### 2. Agent Bus Desktop HUD (Dynamic-Island Paper-Plane Widget)
+- **Obsidian Glass Capsule**: `356×48` frameless always-on-top translucent capsule with `10px` soft drop shadow, subtle glass rim highlight, and crisp HiDPI rendering (125% / 150%+ scaling on Windows).
+- **Pure Vector Brand Icons**: Left **Google Gemini gradient 4-point sparkle**, right **OpenAI/GPT 6-petal interlaced blossom** drawn with `QPainterPath`.
+- **Live Status Micro-Pills**: Floating status pills directly above each icon display `工作中` (amber 1.8s breathing pulse) / `待命` (emerald, preserved during `wait_message`, `--wait-reply`, `ask_question`, or approval prompts) / `空闲` / `离线`. Reads both SQLite WAL and local Antigravity/Codex transcript tails (resilient to Windows NTFS frozen `st_mtime` on long-lived Codex handles and oversized JSONL lines).
+- **Quadratic Bézier Paper-Plane Flight**: 60fps vector origami plane auto-aligned to curve tangent, with indigo-violet trail (Gemini → GPT) and emerald trail (GPT → Gemini), sparkle particles, and arrival ripple rings. Displays a clean fixed `Agent Bus` label when idle, switches to the live message subject during flight, and reverts cleanly after 4.5s.
+- **Minimal Interactions & On-Demand Launch**: Drag to reposition, click to expand/collapse the recent 8-message drawer, hover to reveal the subtle top-center `×` close button (completely hidden at rest), and launch/stop directly on the Windows interactive desktop (`WinSta0\Default`) via MCP `hud_control` — never auto-started.
+
+---
+
+## Architecture
 
 ```text
 ┌───────────────────────────┐            ┌───────────────────────────┐
-│   Antigravity 侧边栏/CLI   │            │     Codex 侧边栏/CLI       │
-│  (~/.gemini/config/...)   │            │    (~/.codex/config.toml) │
+│  Antigravity Sidebar/CLI  │            │     Codex Sidebar/CLI     │
+│  (~/.gemini/config/...)   │            │   (~/.codex/config.toml)  │
 └─────────────┬─────────────┘            └─────────────▲─────────────┘
-              │ MCP (stdio / HTTP)                     │ 官方 `codex queue`
-              ▼                                        │ 实时 Push (0 轮询)
+              │ MCP (stdio / HTTP)                     │ Native `codex queue`
+              ▼                                        │ Real-time Push (0 polling)
 ┌──────────────────────────────────────────────────────┴─────────────┐
 │                    Agent Bus MCP (server.py)                       │
 │  · send_message / check_inbox / wait_message / get_history         │
 │  · list_codex_sessions / bind_codex_session / unbind_codex_session │
-│  · SQLite WAL (data/agent_bus.db) + JSONL 审计 (data/logs/)        │
+│  · hud_control (on-demand WinSta0\Default HUD start / stop / stat) │
+│  · SQLite WAL (data/agent_bus.db) + JSONL Audit (data/logs/)       │
 └──────────────────────────────┬─────────────────────────────────────┘
-                               │ 只读 WAL 监听 (?mode=ro)
+                               │ Read-only WAL (?mode=ro) + Transcript Tail
                                ▼
             ┌──────────────────────────────────────┐
-            │  Agent Bus Desktop HUD (PyQt5, 可选)  │
+            │  Agent Bus Desktop HUD (PyQt5, opt.) │
             │  [空闲]                        [工作中]│
             │  ( ✦ Gemini )  ──✈──▶  ( ✿ GPT )     │
+            │              Agent Bus               │
             └──────────────────────────────────────┘
 ```
 
 ---
 
-## 环境要求
+## Requirements
 
-- **Agent Bus MCP**：Python 3.10+（推荐 Python 3.13，**零第三方包依赖**）+ [Codex CLI](https://github.com/openai/codex)（支持 `codex queue`）。
-- **Desktop HUD（可选）**：Python 3.10+ 与 `PyQt5`（`pip install PyQt5`）。
+- **Agent Bus MCP**: Python 3.10+ (3.13 recommended, **zero third-party packages**) + [Codex CLI](https://github.com/openai/codex) with `codex queue` support.
+- **Desktop HUD (Optional)**: Python 3.10+ and `PyQt5` (`pip install PyQt5`).
 
 ---
 
-## 快速开始
+## Quick Start
 
-### 1. 克隆仓库
+### 1. Clone the Repository
 
 ```powershell
 git clone https://github.com/forest157/antigravity-codex-agent-bus.git
 cd antigravity-codex-agent-bus
 ```
 
-### 2. 一键写入 Antigravity & Codex MCP 配置（自动备份原文件）
+### 2. Configure Antigravity & Codex MCP (Auto-Backs Up Existing Configs)
 
 ```powershell
-# 先预览将写入的配置（不修改任何文件）
+# Preview config changes without modifying any files
 .\scripts\install_config.ps1 -Mode stdio -DryRun
 
-# 正式写入（默认 stdio 共享 SQLite 免后台服务模式）
+# Apply configuration (default zero-daemon stdio mode over shared SQLite WAL)
 .\scripts\install_config.ps1 -Mode stdio
 ```
 
-> - 若希望部署到独立工具目录并顺手安装按需 Skill（`codex-collab` 与 `agent-bus-hud`）：
+> - To deploy to a standalone tools directory and install the companion on-demand Skills (`codex-collab` & `agent-bus-hud`):
 >   ```powershell
 >   python scripts\deploy_production.py --target D:\AgentData\tools\agent-bus-mcp --hud-target D:\AgentData\tools\agent-bus-hud --with-hud
 >   ```
-> - 若需要卸载 MCP 配置：`.\scripts\install_config.ps1 -Uninstall`（原配置已自动备份为 `*.bak.*`）。
+> - To uninstall MCP configuration: `.\scripts\install_config.ps1 -Uninstall` (backups are saved as `*.bak.*`).
 
-### 3. 重载 IDE 窗口
+### 3. Reload the IDE Window
 
-在 VS Code / Antigravity IDE 按 `Ctrl+Shift+P` → 执行 **`Developer: Reload Window`**。
+In VS Code / Antigravity IDE, press `Ctrl+Shift+P` and run **`Developer: Reload Window`**.
 
-### 4. 开始双侧边栏透明协作
+### 4. Collaborate Across Sidebars
 
-1. 确保右侧 **Codex 侧边栏** 已在当前项目下打开（新项目先发过一条任意消息即可生成会话）。
-2. 在左侧 **Antigravity 侧边栏** 聊完架构或修改方案后，直接说：**“把方案发给 Codex 做”**：
-   - Antigravity 调用 `send_message` → 若同项目有多个 Codex 对话会弹出标题列表让你点选绑定，随后通过 `codex queue` 秒推右侧 Codex 侧边栏并立即结束本轮（不占输入框，可随时继续聊）；
-   - 右侧 Codex 自动醒来在窗口播报收到的内容、现场写代码并跑测试，完成后调用 `send_message` 回传回执即结束本轮；
-   - 你切回 Antigravity 敲一句 **`验收`**（调用 `check_inbox`），立刻完整展示回执并审查代码。
+1. Keep the **Codex sidebar** open in the current project workspace (send any initial message once for a brand-new project to create a session).
+2. After designing a plan in the **Antigravity sidebar**, simply tell Antigravity: **"Send this plan to Codex"**:
+   - Antigravity calls `send_message` — if multiple unbound Codex sessions exist in the workspace, it prompts you to pick one by title and binds it, then pushes via `codex queue` and finishes its turn immediately (keeping the chat input free).
+   - Codex wakes up automatically in the right sidebar, announces the incoming task, implements changes, runs tests, and replies via `send_message`.
+   - Back in Antigravity, ask to **"review / check inbox"** (`check_inbox`) to display the full report and verify changes.
 
-### 5. 按需启动桌面纸飞机悬浮窗（可选）
+### 5. Launch the Desktop Floating HUD On Demand (Optional)
+
+- **Via chat (recommended when `agent-bus-hud` skill is installed)**: Simply say `"Open floating HUD"` / `"Demo floating HUD"` / `"Close floating HUD"` (invokes MCP `hud_control` directly on `WinSta0\Default`).
+- **Via PowerShell terminal**:
 
 ```powershell
-# 前台带演示飞行启动
+# Launch in foreground with a two-way paper-plane demo
 .\hud_prototype\launch_hud.ps1 -Demo
 
-# 后台无黑框启动（防重复实例）
+# Launch detached without a console window (single-instance safe)
 .\hud_prototype\launch_hud.ps1 -Detached
 
-# 停止后台悬浮窗（或鼠标悬停悬浮窗顶部中央点 ×）
+# Stop the floating HUD (or hover the top-center of the HUD and click ×)
 .\hud_prototype\launch_hud.ps1 -Stop
 ```
 
-### 6. 配套 Antigravity 按需 Skills（`skills/`）
+### 6. Companion On-Demand Skills (`skills/`)
 
-仓库直接附带两套渐进式按需加载的 Antigravity Skill（平时不触发、零上下文负担）：
-- [skills/codex-collab/SKILL.md](skills/codex-collab/SKILL.md)：派单给 Codex、多会话标题点选绑定、不占输入框的“验收/查收”工作流；
-- [skills/agent-bus-hud/SKILL.md](skills/agent-bus-hud/SKILL.md)：按需口令启停桌面纸飞机悬浮窗（绝不自启）。
+Two progressively loaded Antigravity Skills are included (never auto-triggered, zero idle context overhead):
+- [skills/codex-collab/SKILL.md](skills/codex-collab/SKILL.md): Zero-polling task dispatch to Codex, interactive multi-session binding, and non-blocking review workflow.
+- [skills/agent-bus-hud/SKILL.md](skills/agent-bus-hud/SKILL.md): On-demand start, demo, status check, and stop for the floating HUD via `hud_control`.
 
-使用 `python scripts\deploy_production.py --with-hud` 部署时会自动将两套 Skill（带真实本机路径）安装到 `~/.gemini/config/skills/`。
+Running `python scripts\deploy_production.py --with-hud` automatically installs both Skills (configured with your local paths) into `~/.gemini/config/skills/`.
 
 ---
 
-## 提供的 11 个 MCP 工具
+## MCP Tools (11 Total)
 
-| 工具名 | 作用 |
+| Tool | Description |
 | :--- | :--- |
-| `send_message` | 发送消息到指定 `project_dir` 频道；发给 `codex` 默认走 `codex queue` 实时推送（支持多会话点选保护 `on_multiple_sessions="ask"`） |
-| `list_codex_sessions` | 扫描 `~/.codex/sessions/` 列出匹配 `project_dir` 的 Codex 对话标题、最近活跃时间与 UUID |
-| `bind_codex_session` | 将指定 Codex 侧边栏对话 UUID 固定绑定到当前项目 |
-| `unbind_codex_session` | 解除固定绑定，恢复多会话选择/自动跟随模式 |
-| `check_inbox` | 非阻塞 0ms 检查并取回未读消息（适合“验收/查收”） |
-| `wait_message` | 可选阻塞监听（单次等待期间 0 token，最大 1800s） |
-| `get_history` | 查看指定项目频道的双向完整历史记录 |
-| `update_status` | 汇报当前实时工作状态与进展 |
-| `bus_status` | 查看活跃项目频道、双方在线状态、会话绑定与白名单配置 |
-| `ack_message` | 显式确认某条消息 |
-| `hud_control` | 按需启停/查询桌面纸飞机悬浮窗（`start` / `stop` / `status`，在主交互桌面弹窗，平时绝不自启） |
+| `send_message` | Send a message to a `project_dir` channel; messages to `codex` default to real-time `codex queue` push (with `on_multiple_sessions="ask"` protection) |
+| `list_codex_sessions` | Scan `~/.codex/sessions/` and list matching Codex conversation titles, timestamps, and UUIDs for a `project_dir` |
+| `bind_codex_session` | Bind a specific Codex sidebar session UUID to a project directory |
+| `unbind_codex_session` | Remove a project's pinned session binding to restore interactive selection / auto-follow |
+| `check_inbox` | Non-blocking instant check & fetch of unread messages (ideal for reviewing results) |
+| `wait_message` | Optional blocking wait (0 LLM tokens while waiting, up to 1800s, live `waiting` heartbeat) |
+| `get_history` | Inspect bidirectional message history for a project channel |
+| `update_status` | Publish current agent state and progress detail |
+| `bus_status` | Inspect active channels, peer presence, session bindings, and allowlist configuration |
+| `ack_message` | Explicitly acknowledge a message by ID |
+| `hud_control` | On-demand `start` / `stop` / `status` controller for the desktop HUD on `WinSta0\Default` |
 
 ---
 
-## 项目目录结构
+## Repository Layout
 
 ```text
-├── server.py                    # MCP 主入口（--stdio | --http | --ui-only | --wait-reply）
-├── config.json                  # 默认配置（项目白名单、多会话策略、端口与超时）
+├── server.py                    # MCP entrypoint (--stdio | --http | --ui-only | --wait-reply)
+├── config.json                  # Default config (allowlist, multi-session policy, HUD path, timeouts)
 ├── agent_bus/
-│   ├── config.py                # 配置加载、路径规范化与项目白名单校验
-│   ├── store.py                 # SQLite WAL 共享总线、会话绑定、在线心跳与审计日志
-│   ├── codex_push.py            # 原生 codex.exe 解析、会话标题发现与 codex queue 推送
-│   ├── protocol.py              # MCP JSON-RPC 2.0 协议与 10 个协作工具
-│   ├── stdio_transport.py       # Windows 安全 UTF-8 Stdio 传输（支持并发取消）
+│   ├── config.py                # Config loader, path canonicalization, and allowlist enforcement
+│   ├── store.py                 # SQLite WAL shared bus, session bindings, presence, JSONL audit logs
+│   ├── codex_push.py            # Native codex.exe resolver, session title discovery, codex queue push
+│   ├── hud_control.py           # Interactive desktop (WinSta0\Default) HUD lifecycle controller
+│   ├── protocol.py              # MCP JSON-RPC 2.0 handler and 11 collaboration tools
+│   ├── stdio_transport.py       # Windows-safe UTF-8 Stdio transport with concurrent cancellation
 │   ├── http_transport.py        # MCP Streamable HTTP (/mcp) + SSE (/api/events)
-│   └── web_ui.py                # 内置暗色系 Live Monitor 实时监控网页
-├── hud_prototype/               # 独立可选：PyQt5 黑曜石灵动岛纸飞机悬浮窗
-│   ├── main.py                  # HUD CLI 入口（--db | --demo | --self-test）
-│   ├── hud_window.py            # 黑曜石胶囊、悬停浮现关闭按钮、可折叠历史抽屉
-│   ├── brand_icons.py           # 矢量 Gemini 四角星 & OpenAI 六瓣花绘制
-│   ├── paper_plane.py           # 二次贝塞尔折纸纸飞机、渐变尾迹与抵达涟漪
-│   ├── status_tag.py            # 图标上方悬浮状态微胶囊（带工作态呼吸动效）
-│   ├── bus_watcher.py           # 只读 SQLite WAL 监听器（自动发现配置库与双库去重）
-│   ├── launch_hud.ps1           # PowerShell 一键启停脚本（支持 -Detached / -Demo / -Stop）
-│   └── test_hud.py              # 17 项无头自动化测试
+│   └── web_ui.py                # Built-in dark Live Monitor dashboard
+├── hud_prototype/               # Standalone optional PyQt5 Dynamic-Island desktop HUD
+│   ├── main.py                  # HUD CLI entrypoint (--db | --demo | --self-test)
+│   ├── hud_window.py            # Obsidian capsule, hover-reveal close button, collapsible history drawer
+│   ├── brand_icons.py           # Vector Gemini 4-point star & OpenAI 6-petal blossom renderer
+│   ├── paper_plane.py           # Quadratic Bézier paper plane, trails, arrival ripples, fixed idle label
+│   ├── status_tag.py            # Floating status micro-pills with working-state breathing pulse
+│   ├── bus_watcher.py           # Read-only WAL + Antigravity/Codex live transcript state watcher
+│   ├── launch_hud.ps1           # PowerShell launcher (-Detached / -Demo / -Stop)
+│   └── test_hud.py              # 22 headless automated unit & widget tests
 ├── scripts/
-│   ├── install_config.ps1       # 一键配置 Antigravity 与 Codex MCP
-│   ├── configure_clients.py     # JSON/TOML 安全合并、备份与卸载
-│   ├── deploy_production.py     # 独立目录部署 + 按需 Skill 安装器
-│   ├── start_http_bus.ps1       # 启动 Streamable HTTP 服务
-│   ├── start_monitor.ps1        # 仅启动网页监控面板
-│   └── stop_bus.ps1             # 停止后台 HTTP 服务
-├── skills/                      # 配套 Antigravity 按需 Skills
-│   ├── codex-collab/SKILL.md    # 零轮询派单、多会话点选与验收 Skill
-│   └── agent-bus-hud/SKILL.md   # 桌面纸飞机悬浮窗按需启停 Skill
-├── prompts/                     # 双方协作话术与可选长期规则模板
+│   ├── install_config.ps1       # One-click Antigravity & Codex MCP configuration installer
+│   ├── configure_clients.py     # Safe JSON/TOML merger, automatic backups, and uninstaller
+│   ├── deploy_production.py     # Clean standalone deployment + on-demand Skill installer
+│   ├── start_http_bus.ps1       # Start Streamable HTTP server
+│   ├── start_monitor.ps1        # Start Live Monitor web UI only
+│   └── stop_bus.ps1             # Stop background HTTP server
+├── skills/                      # Companion on-demand Antigravity Skills
+│   ├── codex-collab/SKILL.md    # Zero-polling dispatch, session binding, and review workflow
+│   └── agent-bus-hud/SKILL.md   # On-demand desktop HUD start/demo/stop workflow
+├── prompts/                     # Collaboration prompt & optional persistent rule templates
 ├── tests/
-│   └── test_agent_bus.py        # MCP 单元、多进程 Stdio、Streamable HTTP 与配置器测试
+│   └── test_agent_bus.py        # MCP unit, multi-process Stdio, Streamable HTTP, and installer tests
+├── README.md                    # English documentation
+├── README.zh-CN.md              # Simplified Chinese documentation
 └── LICENSE                      # MIT License
 ```
 
 ---
 
-## 安全与隐私说明
+## Security & Privacy
 
-- **严格本地运行**：HTTP 模式与监控面板默认仅绑定 `127.0.0.1` 并校验 `Origin`，不向任何第三方服务器上传消息。
-- **项目白名单锁死**：可在 `config.json` 中设置 `"allowed_projects": ["D:/path/to/your/project"]`，拒绝任何越界目录的跨项目读写或推送。
-- **绝不污染代码库**：数据库与审计日志统一保存在工具目录 `data/`（已在 `.gitignore` 忽略），不会向你的业务仓库写入任何文件。
+- **Strictly Local**: Streamable HTTP mode and Live Monitor bind only to `127.0.0.1` with `Origin` validation; no messages leave your machine.
+- **Directory Allowlist**: Set `"allowed_projects": ["D:/path/to/your/project"]` in `config.json` to block cross-project reads, writes, or pushes.
+- **Clean Workspaces**: SQLite databases and JSONL audit logs stay inside the tool's `data/` directory (ignored by `.gitignore`), keeping your business repositories spotless.
 
 ---
 
-## 运行全部自动化测试
+## Running Automated Tests
 
 ```powershell
-# 运行 Agent Bus MCP 测试套件
+# Run Agent Bus MCP test suite
 python -m unittest discover -s tests -v
 
-# 运行 Desktop HUD 无头测试套件与自检
+# Run Desktop HUD headless test suite and self-test
 python -m unittest discover -s hud_prototype -v
 $env:QT_QPA_PLATFORM='offscreen'; python -m hud_prototype.main --self-test
 ```
