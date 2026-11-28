@@ -10,6 +10,10 @@
 [![MCP Protocol](https://img.shields.io/badge/MCP-Stdio%20%7C%20Streamable%20HTTP-10A37F)](https://modelcontextprotocol.io/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
+<p align="center">
+  <img src="docs/images/hud-preview.png" alt="Agent Bus 桌面纸飞机悬浮窗预览 — 空闲悬停、Gemini ↔ GPT 双向纸飞机动画与历史消息抽屉" width="880" />
+</p>
+
 本仓库包含两款相互解耦、可独立按需使用的本地开发协作工具：
 
 1. **Agent Bus MCP**（`agent_bus/` + `server.py`）：零第三方依赖的本地 MCP 协作总线，打通 **Antigravity** 与 **Codex**（同时兼容 **VS Code / Antigravity IDE 侧边栏、桌面端与 CLI**），通过官方 `codex queue` 实现**平时 0 轮询、0 token 浪费**的实时推送。

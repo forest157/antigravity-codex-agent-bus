@@ -10,6 +10,10 @@
 [![MCP Protocol](https://img.shields.io/badge/MCP-Stdio%20%7C%20Streamable%20HTTP-10A37F)](https://modelcontextprotocol.io/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
+<p align="center">
+  <img src="docs/images/hud-preview.png" alt="Agent Bus Desktop Floating HUD Preview — Idle, Gemini ↔ GPT Paper-Plane Flights, and Recent-Message Drawer" width="880" />
+</p>
+
 This repository provides two decoupled, on-demand local collaboration tools:
 
 1. **Agent Bus MCP** (`agent_bus/` + `server.py`): A zero-dependency local MCP collaboration bus connecting **Antigravity** and **Codex** (compatible with **VS Code / Antigravity IDE sidebars, desktop apps, and CLI**). Powered by official `codex queue`, it delivers messages in real time with **zero idle polling and zero wasted tokens**.
