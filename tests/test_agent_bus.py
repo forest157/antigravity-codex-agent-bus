@@ -1036,6 +1036,31 @@ class TestCodexPushAndWaitReply(unittest.TestCase):
             assert stop_resp is not None
             self.assertIn("未运行", stop_resp["result"]["content"][0]["text"])
 
+        # Interactive desktop start prefers explorer_shell detach so IDE/MCP restarts never kill the HUD.
+        with (
+            patch("agent_bus.hud_control.os.name", "nt"),
+            patch("agent_bus.hud_control.get_current_desktop_name", return_value="Default"),
+            patch("agent_bus.hud_control.resolve_hud_python", return_value="pythonw.exe"),
+            patch("agent_bus.hud_control._spawn_via_explorer_shell", return_value=True) as mock_exp,
+            patch("agent_bus.hud_control.find_hud_window", side_effect=[(0, False), (12345, True), (12345, True)]),
+            patch("agent_bus.hud_control.get_window_pid", return_value=42420),
+            patch("agent_bus.hud_control.is_pid_alive", return_value=True),
+        ):
+            ok_resp = self.handler.handle_jsonrpc(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 204,
+                    "method": "tools/call",
+                    "params": {"name": "hud_control", "arguments": {"action": "start"}},
+                }
+            )
+            assert ok_resp is not None
+            self.assertFalse(ok_resp["result"]["isError"])
+            txt = ok_resp["result"]["content"][0]["text"]
+            self.assertIn("explorer_shell", txt)
+            self.assertIn("42420", txt)
+            mock_exp.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

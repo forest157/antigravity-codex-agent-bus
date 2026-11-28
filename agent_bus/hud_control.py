@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import ctypes
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +23,304 @@ _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 _PROCESS_TERMINATE = 0x0001
 _WM_CLOSE = 0x0010
 _SW_SHOWNORMAL = 1
+_DETACHED_PROCESS = 0x00000008
+_CREATE_NEW_PROCESS_GROUP = 0x00000200
+_CREATE_BREAKAWAY_FROM_JOB = 0x01000000
+_COINIT_APARTMENTTHREADED = 0x2
+_CLSCTX_LOCAL_SERVER = 0x4
+_SWC_DESKTOP = 8
+_SWFO_NEEDDISPATCH = 1
+_CSIDL_DESKTOP = 0
+_SVGIO_BACKGROUND = 0
+_VT_EMPTY = 0
+_VT_I4 = 3
+_VT_BSTR = 8
+_DISPATCH_METHOD = 1
+_LOCALE_USER_DEFAULT = 0x0400
+
+
+class _GUID(ctypes.Structure):
+    _fields_ = [
+        ("Data1", ctypes.c_uint32),
+        ("Data2", ctypes.c_uint16),
+        ("Data3", ctypes.c_uint16),
+        ("Data4", ctypes.c_ubyte * 8),
+    ]
+
+    @classmethod
+    def from_str(cls, text: str) -> "_GUID":
+        u = uuid.UUID(text)
+        return cls(u.time_low, u.time_mid, u.time_hi_version, (ctypes.c_ubyte * 8)(*u.bytes[8:]))
+
+
+if ctypes.sizeof(ctypes.c_void_p) == 8:
+    class _VARIANT(ctypes.Structure):
+        _fields_ = [
+            ("vt", ctypes.c_uint16),
+            ("wReserved1", ctypes.c_uint16),
+            ("wReserved2", ctypes.c_uint16),
+            ("wReserved3", ctypes.c_uint16),
+            ("val", ctypes.c_int64),
+            ("pad", ctypes.c_int64),
+        ]
+else:
+    class _VARIANT(ctypes.Structure):
+        _fields_ = [
+            ("vt", ctypes.c_uint16),
+            ("wReserved1", ctypes.c_uint16),
+            ("wReserved2", ctypes.c_uint16),
+            ("wReserved3", ctypes.c_uint16),
+            ("val", ctypes.c_int64),
+        ]
+
+
+class _DISPPARAMS(ctypes.Structure):
+    _fields_ = [
+        ("rgvarg", ctypes.POINTER(_VARIANT)),
+        ("rgdispidNamedArgs", ctypes.POINTER(ctypes.c_long)),
+        ("cArgs", ctypes.c_uint),
+        ("cNamedArgs", ctypes.c_uint),
+    ]
+
+
+def _com_vcall(ptr: ctypes.c_void_p, index: int, restype: Any, *argtypes: Any) -> Any:
+    vtbl = ctypes.cast(ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+    return ctypes.WINFUNCTYPE(restype, ctypes.c_void_p, *argtypes)(vtbl[index])
+
+
+def _com_release(ptr: ctypes.c_void_p | None) -> None:
+    if ptr and ptr.value:
+        try:
+            _com_vcall(ptr, 2, ctypes.c_ulong)(ptr)
+        except Exception:
+            pass
+
+
+def _spawn_via_explorer_shell(file_path: str, args_str: str, working_dir: str) -> bool:
+    """Launch a Windows GUI executable through desktop explorer.exe (ShellExecInExplorerProcess).
+
+    This runs the child under explorer.exe outside the MCP host's process tree and Job Object,
+    so IDE reloads or MCP server restarts never terminate the floating HUD.
+    """
+    if os.name != "nt":
+        return False
+
+    ole32 = ctypes.windll.ole32
+    oleaut32 = ctypes.windll.oleaut32
+    ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    ole32.CoInitializeEx.restype = ctypes.c_long
+    ole32.CoUninitialize.argtypes = []
+    ole32.CoUninitialize.restype = None
+    ole32.CoCreateInstance.argtypes = [
+        ctypes.POINTER(_GUID),
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.POINTER(_GUID),
+        ctypes.POINTER(ctypes.c_void_p),
+    ]
+    ole32.CoCreateInstance.restype = ctypes.c_long
+    oleaut32.SysAllocString.argtypes = [ctypes.c_wchar_p]
+    oleaut32.SysAllocString.restype = ctypes.c_void_p
+    oleaut32.SysFreeString.argtypes = [ctypes.c_void_p]
+    oleaut32.SysFreeString.restype = None
+
+    clsid_shell_windows = _GUID.from_str("{9BA05972-F6A8-11CF-A442-00A0C90A8F39}")
+    iid_shell_windows = _GUID.from_str("{85CB6900-4D95-11CF-960C-0080C7F4EE85}")
+    iid_service_provider = _GUID.from_str("{6D5140C1-7436-11CE-8034-00AA006009FA}")
+    sid_top_level_browser = _GUID.from_str("{4C96BE40-915C-11CF-99D3-00AA004AE837}")
+    iid_shell_browser = _GUID.from_str("{000214E2-0000-0000-C000-000000000046}")
+    iid_dispatch = _GUID.from_str("{00020400-0000-0000-C000-000000000046}")
+    iid_shell_folder_view_dual = _GUID.from_str("{E7A1AF80-4D96-11CF-960C-0080C7F4EE85}")
+    iid_null = _GUID()
+
+    co_hr = ole32.CoInitializeEx(None, _COINIT_APARTMENTTHREADED)
+    should_uninit = co_hr in (0, 1)  # S_OK or S_FALSE
+    # RPC_E_CHANGED_MODE (0x80010106) means COM is already initialized on this thread; still usable.
+    if co_hr < 0 and (co_hr & 0xFFFFFFFF) != 0x80010106:
+        return False
+
+    com_ptrs: list[ctypes.c_void_p] = []
+    bstrs: list[int] = []
+    try:
+        psw = ctypes.c_void_p()
+        hr = ole32.CoCreateInstance(
+            ctypes.byref(clsid_shell_windows),
+            None,
+            _CLSCTX_LOCAL_SERVER,
+            ctypes.byref(iid_shell_windows),
+            ctypes.byref(psw),
+        )
+        if hr < 0 or not psw.value:
+            return False
+        com_ptrs.append(psw)
+
+        vt_loc = _VARIANT(vt=_VT_I4, val=_CSIDL_DESKTOP)
+        vt_empty = _VARIANT(vt=_VT_EMPTY, val=0)
+        hwnd = ctypes.c_long(0)
+        pdisp = ctypes.c_void_p()
+        find_sw = _com_vcall(
+            psw,
+            15,
+            ctypes.c_long,
+            ctypes.POINTER(_VARIANT),
+            ctypes.POINTER(_VARIANT),
+            ctypes.c_int,
+            ctypes.POINTER(ctypes.c_long),
+            ctypes.c_int,
+            ctypes.POINTER(ctypes.c_void_p),
+        )
+        hr = find_sw(
+            psw,
+            ctypes.byref(vt_loc),
+            ctypes.byref(vt_empty),
+            _SWC_DESKTOP,
+            ctypes.byref(hwnd),
+            _SWFO_NEEDDISPATCH,
+            ctypes.byref(pdisp),
+        )
+        if hr < 0 or not pdisp.value:
+            return False
+        com_ptrs.append(pdisp)
+
+        psp = ctypes.c_void_p()
+        qi = _com_vcall(pdisp, 0, ctypes.c_long, ctypes.POINTER(_GUID), ctypes.POINTER(ctypes.c_void_p))
+        if qi(pdisp, ctypes.byref(iid_service_provider), ctypes.byref(psp)) < 0 or not psp.value:
+            return False
+        com_ptrs.append(psp)
+
+        psb = ctypes.c_void_p()
+        qs = _com_vcall(
+            psp, 3, ctypes.c_long, ctypes.POINTER(_GUID), ctypes.POINTER(_GUID), ctypes.POINTER(ctypes.c_void_p)
+        )
+        if qs(psp, ctypes.byref(sid_top_level_browser), ctypes.byref(iid_shell_browser), ctypes.byref(psb)) < 0 or not psb.value:
+            return False
+        com_ptrs.append(psb)
+
+        psv = ctypes.c_void_p()
+        qasv = _com_vcall(psb, 15, ctypes.c_long, ctypes.POINTER(ctypes.c_void_p))
+        if qasv(psb, ctypes.byref(psv)) < 0 or not psv.value:
+            return False
+        com_ptrs.append(psv)
+
+        pdisp_bg = ctypes.c_void_p()
+        gio = _com_vcall(
+            psv, 15, ctypes.c_long, ctypes.c_uint, ctypes.POINTER(_GUID), ctypes.POINTER(ctypes.c_void_p)
+        )
+        if gio(psv, _SVGIO_BACKGROUND, ctypes.byref(iid_dispatch), ctypes.byref(pdisp_bg)) < 0 or not pdisp_bg.value:
+            return False
+        com_ptrs.append(pdisp_bg)
+
+        pfvd = ctypes.c_void_p()
+        qi_bg = _com_vcall(pdisp_bg, 0, ctypes.c_long, ctypes.POINTER(_GUID), ctypes.POINTER(ctypes.c_void_p))
+        if qi_bg(pdisp_bg, ctypes.byref(iid_shell_folder_view_dual), ctypes.byref(pfvd)) < 0 or not pfvd.value:
+            return False
+        com_ptrs.append(pfvd)
+
+        pdisp_app = ctypes.c_void_p()
+        get_app = _com_vcall(pfvd, 7, ctypes.c_long, ctypes.POINTER(ctypes.c_void_p))
+        if get_app(pfvd, ctypes.byref(pdisp_app)) < 0 or not pdisp_app.value:
+            return False
+        com_ptrs.append(pdisp_app)
+
+        # Invoke ShellExecute(File, vArgs, vDir, vOperation, vShow) via IDispatch (ABI-safe on x64/x86).
+        method_name = ctypes.c_wchar_p("ShellExecute")
+        dispid = ctypes.c_long(0)
+        get_ids = _com_vcall(
+            pdisp_app,
+            5,
+            ctypes.c_long,
+            ctypes.POINTER(_GUID),
+            ctypes.POINTER(ctypes.c_wchar_p),
+            ctypes.c_uint,
+            ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_long),
+        )
+        if get_ids(pdisp_app, ctypes.byref(iid_null), ctypes.byref(method_name), 1, _LOCALE_USER_DEFAULT, ctypes.byref(dispid)) < 0:
+            return False
+
+        def alloc_bstr(text: str) -> int:
+            ptr = int(oleaut32.SysAllocString(text) or 0)
+            if ptr:
+                bstrs.append(ptr)
+            return ptr
+
+        # IDispatch::Invoke passes arguments in reverse order: [vShow, vOperation, vDir, vArgs, File]
+        vargs = (_VARIANT * 5)(
+            _VARIANT(vt=_VT_I4, val=_SW_SHOWNORMAL),
+            _VARIANT(vt=_VT_BSTR, val=alloc_bstr("open")),
+            _VARIANT(vt=_VT_BSTR, val=alloc_bstr(working_dir)),
+            _VARIANT(vt=_VT_BSTR, val=alloc_bstr(args_str)),
+            _VARIANT(vt=_VT_BSTR, val=alloc_bstr(file_path)),
+        )
+        dp = _DISPPARAMS(rgvarg=vargs, rgdispidNamedArgs=None, cArgs=5, cNamedArgs=0)
+        invoke = _com_vcall(
+            pdisp_app,
+            6,
+            ctypes.c_long,
+            ctypes.c_long,
+            ctypes.POINTER(_GUID),
+            ctypes.c_uint32,
+            ctypes.c_uint16,
+            ctypes.POINTER(_DISPPARAMS),
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+        )
+        hr = invoke(pdisp_app, dispid.value, ctypes.byref(iid_null), _LOCALE_USER_DEFAULT, _DISPATCH_METHOD, ctypes.byref(dp), None, None, None)
+        return hr >= 0
+    except Exception:
+        return False
+    finally:
+        for b in bstrs:
+            try:
+                oleaut32.SysFreeString(ctypes.c_void_p(b))
+            except Exception:
+                pass
+        for ptr in reversed(com_ptrs):
+            _com_release(ptr)
+        if should_uninit:
+            try:
+                ole32.CoUninitialize()
+            except Exception:
+                pass
+
+
+def _spawn_via_breakaway_trampoline(py_exe: str, argv: list[str], cwd: Path) -> bool:
+    """Fallback Windows detach via a short-lived trampoline breaking out of parent PID / Job."""
+    if os.name != "nt":
+        return False
+    trampoline = (
+        "import json, subprocess, sys; "
+        "argv = json.loads(sys.argv[1]); cwd = sys.argv[2]; "
+        "si = subprocess.STARTUPINFO(); si.dwFlags |= subprocess.STARTF_USESHOWWINDOW; si.wShowWindow = 1; "
+        "subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, "
+        "stderr=subprocess.DEVNULL, close_fds=True, startupinfo=si, "
+        "creationflags=0x00000008 | 0x00000200)"
+    )
+    si = subprocess.STARTUPINFO()
+    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    si.wShowWindow = _SW_SHOWNORMAL
+    for flags in (
+        _DETACHED_PROCESS | _CREATE_NEW_PROCESS_GROUP | _CREATE_BREAKAWAY_FROM_JOB,
+        _DETACHED_PROCESS | _CREATE_NEW_PROCESS_GROUP,
+    ):
+        try:
+            proc = subprocess.Popen(
+                [py_exe, "-c", trampoline, json.dumps(argv), str(cwd)],
+                cwd=str(cwd),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+                startupinfo=si,
+                creationflags=flags,
+            )
+            proc.wait(timeout=3.0)
+            if proc.returncode == 0:
+                return True
+        except Exception:
+            continue
+    return False
 
 
 def get_current_desktop_name() -> str | None:
@@ -54,6 +354,21 @@ def find_hud_window() -> tuple[int, bool]:
         return hwnd, visible
     except Exception:
         return 0, False
+
+
+def get_window_pid(hwnd: int) -> int | None:
+    """Return the owning process ID for a Windows HWND, or None."""
+    if os.name != "nt" or not hwnd:
+        return None
+    try:
+        user32 = ctypes.windll.user32
+        user32.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+        user32.GetWindowThreadProcessId.restype = ctypes.c_uint32
+        pid = ctypes.c_uint32(0)
+        user32.GetWindowThreadProcessId(ctypes.c_void_p(hwnd), ctypes.byref(pid))
+        return int(pid.value) if pid.value else None
+    except Exception:
+        return None
 
 
 def is_pid_alive(pid: int) -> bool:
@@ -198,6 +513,8 @@ def hud_status(cfg: BusConfig) -> dict[str, Any]:
 
     if hwnd and visible:
         running = True
+        if pid is None:
+            pid = get_window_pid(hwnd)
 
     return {
         "installed": hud_dir is not None,
@@ -247,51 +564,66 @@ def hud_start(cfg: BusConfig, *, demo: bool = False) -> dict[str, Any]:
     if demo:
         argv.append("--demo")
 
-    popen_kwargs: dict[str, Any] = {
-        "cwd": str(hud_dir),
-        # Strictly isolate stdio so the GUI child NEVER inherits MCP JSON-RPC stdin/stdout pipes!
-        "stdin": subprocess.DEVNULL,
-        "stdout": subprocess.DEVNULL,
-        "stderr": subprocess.DEVNULL,
-        "close_fds": True,
-    }
+    launch_mode = "direct_popen"
+    proc: subprocess.Popen[Any] | None = None
     if os.name == "nt":
-        si = subprocess.STARTUPINFO()
-        si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-        si.wShowWindow = _SW_SHOWNORMAL
-        popen_kwargs["startupinfo"] = si
-        popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        args_str = subprocess.list2cmdline(argv[1:])
+        if _spawn_via_explorer_shell(py_exe, args_str, str(hud_dir)):
+            launch_mode = "explorer_shell"
+        elif _spawn_via_breakaway_trampoline(py_exe, argv, hud_dir):
+            launch_mode = "breakaway_trampoline"
 
-    proc = subprocess.Popen(argv, **popen_kwargs)
+    if launch_mode == "direct_popen":
+        popen_kwargs: dict[str, Any] = {
+            "cwd": str(hud_dir),
+            # Strictly isolate stdio so the GUI child NEVER inherits MCP JSON-RPC stdin/stdout pipes!
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+            "close_fds": True,
+        }
+        if os.name == "nt":
+            si = subprocess.STARTUPINFO()
+            si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            si.wShowWindow = _SW_SHOWNORMAL
+            popen_kwargs["startupinfo"] = si
+            popen_kwargs["creationflags"] = _DETACHED_PROCESS | _CREATE_NEW_PROCESS_GROUP
+        proc = subprocess.Popen(argv, **popen_kwargs)
 
-    # Distinguish "process started" from "window ready & visible" (poll up to 3.0s).
-    deadline = time.monotonic() + 3.0
+    # Distinguish "process started" from "window ready & visible" (poll up to 3.5s).
+    deadline = time.monotonic() + 3.5
     hwnd = 0
     visible = False
     while time.monotonic() < deadline:
-        rc = proc.poll()
-        if rc is not None:
-            return {
-                **hud_status(cfg),
-                "ok": False,
-                "state": "exited_early",
-                "returncode": rc,
-                "message": f"悬浮窗进程启动后异常退出（exit code {rc}）。",
-            }
+        if proc is not None:
+            rc = proc.poll()
+            if rc is not None:
+                return {
+                    **hud_status(cfg),
+                    "ok": False,
+                    "state": "exited_early",
+                    "launch_mode": launch_mode,
+                    "returncode": rc,
+                    "message": f"悬浮窗进程启动后异常退出（exit code {rc}）。",
+                }
         hwnd, visible = find_hud_window()
         if hwnd and visible:
             break
         time.sleep(0.1)
 
     pid_file = hud_dir / "hud.pid"
-    if not pid_file.exists() and proc.poll() is None:
+    real_pid = get_window_pid(hwnd) if hwnd else None
+    if real_pid is None and proc is not None and proc.poll() is None:
+        real_pid = proc.pid
+    if real_pid is not None and not pid_file.exists():
         try:
-            pid_file.write_text(str(proc.pid), encoding="ascii")
+            pid_file.write_text(str(real_pid), encoding="ascii")
         except OSError:
             pass
 
     final = hud_status(cfg)
-    final["pid"] = final["pid"] or proc.pid
+    final["pid"] = final["pid"] or real_pid
+    final["launch_mode"] = launch_mode
     if hwnd and visible:
         return {
             **final,
@@ -303,7 +635,7 @@ def hud_start(cfg: BusConfig, *, demo: bool = False) -> dict[str, Any]:
         **final,
         "ok": True,
         "state": "started_pending_window",
-        "message": f"悬浮窗进程已启动（PID: {final['pid']}），窗口初始化中。",
+        "message": f"悬浮窗进程已启动（PID: {final['pid'] or '初始化中'}），窗口初始化中。",
     }
 
 
@@ -311,7 +643,7 @@ def hud_stop(cfg: BusConfig) -> dict[str, Any]:
     st = hud_status(cfg)
     hud_dir = Path(st["hud_dir"]) if st["hud_dir"] else None
     pid_file = (hud_dir / "hud.pid") if hud_dir else None
-    pid = st["pid"]
+    pid = st["pid"] or (get_window_pid(st["window_hwnd"]) if st["window_hwnd"] else None)
     hwnd = st["window_hwnd"]
 
     if not st["running"] and not hwnd:

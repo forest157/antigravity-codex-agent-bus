@@ -957,10 +957,11 @@ class MCPHandler:
             demo = bool(args.get("demo", False))
             res = hud_start(self.config, demo=demo)
             icon = "✈️" if res.get("ok") else "⚠️"
+            mode_part = f" | 启动方式: {res.get('launch_mode')}" if res.get("launch_mode") else ""
             text = (
                 f"{icon} {res['message']}\n"
                 f"- 目录: {res.get('hud_dir') or '-'}\n"
-                f"- 状态: {res.get('state')} | 窗口可见: {res.get('window_visible')} | 桌面: {res.get('desktop')}"
+                f"- 状态: {res.get('state')} | 窗口可见: {res.get('window_visible')} | 桌面: {res.get('desktop')}{mode_part}"
             )
             return self._tool_ok(text, structured=res)
 

@@ -4,11 +4,34 @@ from __future__ import annotations
 
 import argparse
 import os
+import sys
+import traceback
+from datetime import datetime
 from pathlib import Path
 
 
 def _pid_file_path() -> Path:
     return Path(__file__).resolve().parent.parent / "hud.pid"
+
+
+def _crash_log_path() -> Path:
+    return Path(__file__).resolve().parent.parent / "hud_crash.log"
+
+
+def _install_crash_logger() -> None:
+    prev_hook = sys.excepthook
+
+    def _hook(exc_type, exc_value, exc_tb) -> None:
+        try:
+            stamp = datetime.now().astimezone().isoformat(timespec="seconds")
+            body = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+            with _crash_log_path().open("a", encoding="utf-8") as fh:
+                fh.write(f"=== {stamp} (PID {os.getpid()}) ===\n{body}\n")
+        except OSError:
+            pass
+        prev_hook(exc_type, exc_value, exc_tb)
+
+    sys.excepthook = _hook
 
 
 def _write_own_pid_file() -> None:
@@ -68,6 +91,7 @@ def main(argv: list[str] | None = None) -> int:
             window.simulate("codex")
 
         QTimer.singleShot(600, demo)
+    _install_crash_logger()
     _write_own_pid_file()
     try:
         return app.exec_()
